@@ -1,0 +1,37 @@
+DICOMcraft Ortho • Freeware
+Copyright © 2026 윤선진 (Seon-Jin Yoon) • https://seonjinyoon.com
+
+한국어
+윤선진이 배포한 프로그램 실행본은 누구나 무료로 설치하고 사용할 수 있습니다.
+소스코드는 공개되어 누구나 열람하고, 원본을 내려받아 변경 없이 직접 빌드하여 무료로 사용할 수 있습니다.
+프로그램 수정 권한은 윤선진에게 있습니다. 별도 허락 없이 코드 또는 실행본을
+재배포하거나 파생 저작물을 작성할 수 없습니다. GitHub 약관에 따라 허용되는
+저장소 열람 및 포크 등 서비스 내 권리는 유지됩니다.
+제3자 구성요소는 각각의 이용 조건을 따르며 관련 법령상 제한할 수 없는 권리는 유지됩니다.
+
+HIP 파일 형식 © 윤선진 (Seon-Jin Yoon) • seonjinyoon.com
+HIP 형식은 공개되어 있습니다. 누구나 무료로 독립적인 호환 프로그램을 구현하고
+HIP 파일을 생성, 읽기, 수정, 갱신할 수 있습니다. 이 허락은 DICOMcraft Ortho 소스코드나
+파일 안의 환자정보 및 영상에 대한 사용권을 부여하지 않습니다.
+
+English
+Anyone may install and use the executable distributed by Seon-Jin Yoon free of charge.
+Source is publicly available for inspection, download and building the unmodified
+program for free use. Only Seon-Jin Yoon may modify the program. Redistribution of
+code or binaries and creation of derivative works require separate permission.
+Rights granted under GitHub's terms, including viewing and forking on GitHub, remain intact.
+Third-party components retain their own licenses. Mandatory statutory rights are unaffected.
+
+HIP file format © Seon-Jin Yoon (윤선진) • seonjinyoon.com
+The format is open. Anyone may independently implement compatible software and create,
+read, modify or update HIP files free of charge. This permission grants no rights to
+the DICOMcraft Ortho source code, patient data or images.
+
+AI / LLM and reverse engineering notice
+Unauthorized analysis, disassembly, decompilation or extraction of this program or
+its source code beyond the permissions above using AI/LLMs, REA, CraftAnything, Ghidra or other tools is
+prohibited to the extent allowed by applicable law. This restriction excludes
+independent implementation of the open HIP format.
+법령이 허용하는 범위에서 AI/LLM, REA, CraftAnything, Ghidra 등을 이용한
+프로그램 및 소스코드의 무단 분석, 분해, 역컴파일, 추출을 금합니다.
+공개 HIP 파일 형식의 독립 구현에는 이 제한을 적용하지 않습니다.

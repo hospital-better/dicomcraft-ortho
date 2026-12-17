@@ -1,0 +1,184 @@
+name: Windows release
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Sign with Azure and publish a new stable release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'hospital-better/dicomcraft-ortho' && github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.app.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build and test the Windows application
+        id: app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $triple = 'x86_64-pc-windows-msvc'
+          rustup default stable-x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { throw 'MSVC toolchain unavailable' }
+          $env:CARGO_ENCODED_RUSTFLAGS = @("--remap-path-prefix=$HOME=/home/build","--remap-path-prefix=$PWD=/src") -join [char]31
+          cargo fetch --locked --target $triple
+          if ($LASTEXITCODE) { throw 'Dependency fetch failed' }
+          cargo test --release --locked --offline
+          if ($LASTEXITCODE) { throw 'Tests failed' }
+          cargo build --release --locked --offline
+          if ($LASTEXITCODE) { throw 'Build failed' }
+          ./installer/build.ps1 -UseBuiltExe -StageOnly -Platform $triple
+          $version = (Get-Item target/setup/DICOMcraft-Ortho.exe).VersionInfo.FileVersion
+          $metadata = cargo metadata --no-deps --locked --format-version 1 | ConvertFrom-Json
+          if ($version -notmatch '^\d+\.\d+\.\d+$' -or $metadata.packages[0].version -ne $version) { throw 'EXE version mismatch' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Validate MSI and NSIS packaging without publishing
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.app.outputs.version }}
+        run: ./installer/package.ps1 -Version $env:VERSION
+      - name: Stage only the tested application and notices for signing
+        if: inputs.publish || (github.event_name == 'push' && vars.AZURE_CLIENT_ID != '')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: application
+          path: |
+            target/setup/DICOMcraft-Ortho.exe
+            target/setup/LICENSE.txt
+            target/setup/THIRD-PARTY.txt
+            target/setup/HIP-FORMAT.md
+          if-no-files-found: error
+          retention-days: 1
+      - name: Note build-only mode
+        if: "!inputs.publish && (github.event_name != 'push' || vars.AZURE_CLIENT_ID == '')"
+        run: echo 'Build verification only. No files were signed or published.' >> $env:GITHUB_STEP_SUMMARY
+
+  sign:
+    needs: build
+    if: inputs.publish || (github.event_name == 'push' && vars.AZURE_CLIENT_ID != '')
+    runs-on: windows-2022
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      CLIENT: ${{ vars.AZURE_CLIENT_ID }}
+      TENANT: ${{ vars.AZURE_TENANT_ID }}
+      SUBSCRIPTION: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      ENDPOINT: ${{ vars.SIGNING_ENDPOINT }}
+      ACCOUNT: ${{ vars.SIGNING_ACCOUNT_NAME }}
+      PROFILE: ${{ vars.SIGNING_CERTIFICATE_PROFILE }}
+    steps:
+      - name: Require an Azure configuration before requesting a token
+        shell: pwsh
+        run: |
+          foreach ($key in 'CLIENT','TENANT','SUBSCRIPTION','ACCOUNT','PROFILE','ENDPOINT') {
+            if (![Environment]::GetEnvironmentVariable($key)) { throw "Missing $key. See installer/SIGNING.md" }
+          }
+          if ($env:ENDPOINT -notmatch '^https://[a-z0-9-]+\.codesigning\.azure\.net/?$') { throw 'Unexpected signing endpoint' }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: application
+          path: target/setup
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ env.CLIENT }}
+          tenant-id: ${{ env.TENANT }}
+          subscription-id: ${{ env.SUBSCRIPTION }}
+      - name: Sign the portable executable before packaging
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ env.ENDPOINT }}
+          signing-account-name: ${{ env.ACCOUNT }}
+          certificate-profile-name: ${{ env.PROFILE }}
+          files: ${{ github.workspace }}\target\setup\DICOMcraft-Ortho.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-managed-identity-credential: true
+      - name: Verify the application and build both installers from it
+        shell: pwsh
+        run: |
+          ./installer/verify-signature.ps1 -Files 'target/setup/DICOMcraft-Ortho.exe'
+          ./installer/package.ps1 -Version $env:VERSION
+      - name: Sign the MSI and the update-compatible EXE installer
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82
+        with:
+          endpoint: ${{ env.ENDPOINT }}
+          signing-account-name: ${{ env.ACCOUNT }}
+          certificate-profile-name: ${{ env.PROFILE }}
+          files: |
+            ${{ github.workspace }}\target\installers\DICOMcraft-Ortho.msi
+            ${{ github.workspace }}\target\installers\DICOMcraft-Ortho-Setup.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-managed-identity-credential: true
+      - name: Require valid timestamped signatures on all three files
+        shell: pwsh
+        run: |
+          $bin = @('target/setup/DICOMcraft-Ortho.exe','target/installers/DICOMcraft-Ortho.msi','target/installers/DICOMcraft-Ortho-Setup.exe')
+          ./installer/verify-signature.ps1 -Files $bin
+          New-Item target/dist -ItemType Directory | Out-Null
+          Copy-Item -LiteralPath ($bin + @('target/setup/LICENSE.txt','target/setup/THIRD-PARTY.txt')) -Destination target/dist
+          $sums = Get-ChildItem target/dist -File | Sort-Object Name | ForEach-Object {
+            (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() + '  ' + $_.Name
+          }
+          $sums | Set-Content target/dist/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: signed-windows
+          path: target/dist
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: [build, sign]
+    runs-on: windows-2022
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: signed-windows
+          path: dist
+      - name: Publish only the verified release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          $tag = "v$env:VERSION"
+          $repo = $env:GITHUB_REPOSITORY
+          $current = gh api "repos/$repo/commits/main" --jq .sha
+          if ($LASTEXITCODE -or $current -ne $env:GITHUB_SHA) { throw 'main advanced. Release cancelled.' }
+          $refs = gh api "repos/$repo/git/matching-refs/tags/$tag" --jq '.[].ref'
+          if ($LASTEXITCODE -or "refs/tags/$tag" -in $refs) { throw 'Existing or unverifiable tag. Use a fresh version.' }
+          $assets = @(Get-ChildItem dist -File | ForEach-Object FullName)
+          if ($assets.Count -ne 6) { throw 'Incomplete release' }
+          gh release create $tag @assets --repo $repo --target $env:GITHUB_SHA --draft --title "DICOMcraft Ortho $env:VERSION for Windows" --generate-notes
+          if ($LASTEXITCODE) { throw 'Release upload failed' }
+          gh release edit $tag --repo $repo --draft=false --latest
+          if ($LASTEXITCODE) { throw 'Release publication failed' }

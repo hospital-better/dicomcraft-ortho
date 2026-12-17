@@ -1,4 +1,4 @@
-﻿param([switch]$UseBuiltExe,[string]$TestId)
+param([switch]$UseBuiltExe,[string]$TestId,[switch]$StageOnly,[string]$Platform='x86_64-pc-windows-gnu')
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot)
 $nsis=$env:NSIS_MAKENSIS
@@ -13,12 +13,14 @@ if (!$UseBuiltExe) {
 Copy-Item target\release\DICOMcraft-Ortho.exe,HIP-FORMAT.md -Destination $stage -Force
 $utf16=[Text.Encoding]::Unicode
 [IO.File]::WriteAllText("$stage\LICENSE.txt",(Get-Content LICENSE -Encoding utf8 -Raw),$utf16)
-$meta=& $cargo metadata --format-version 1 --locked --offline --filter-platform x86_64-pc-windows-gnu
+$meta=& $cargo metadata --format-version 1 --locked --offline --filter-platform $Platform
 if ($LASTEXITCODE) { throw 'Metadata failed' }
 $packages=($meta | ConvertFrom-Json).packages
 $out=[IO.StreamWriter]::new("$stage\THIRD-PARTY.txt",$false,[Text.Encoding]::UTF8)
 try {
-  $out.WriteLine((Get-Content installer\MinGW-w64-runtime.txt -Raw -Encoding utf8))
+  if ($Platform -like '*-gnu') {
+    $out.WriteLine((Get-Content installer\MinGW-w64-runtime.txt -Raw -Encoding utf8))
+  }
   foreach ($p in $packages) {
     if ($p.name -eq 'dicom-os') { $version=$p.version; continue }
     $out.WriteLine("`r`n=== $($p.name) $($p.version)   $($p.license)   $($p.repository) ===")
@@ -32,6 +34,7 @@ try {
     }
   }
 } finally { $out.Dispose() }
+if ($StageOnly) { return }
 $setup=Join-Path $PWD 'DICOMcraft-Ortho-Setup.exe'
 $options=@()
 if ($TestId) {

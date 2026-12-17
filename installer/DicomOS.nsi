@@ -45,6 +45,13 @@ Function .onInit
     Abort
   ${EndIf}
   SetRegView 64
+  !ifndef TESTID
+    ReadRegStr $0 HKCU "Software\DICOMcraft\Ortho" "MsiPath"
+    ${If} $0 != ""
+      MessageBox MB_ICONSTOP "MSI 버전이 설치되어 있습니다. DICOMcraft-Ortho.msi로 업데이트하세요." /SD IDOK
+      Abort
+    ${EndIf}
+  !endif
 FunctionEnd
 
 !macro RegisterMenu suffix args

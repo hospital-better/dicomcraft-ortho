@@ -1,0 +1,51 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="DICOMcraft Ortho" Manufacturer="Seon-Jin Yoon"
+           Language="1042" Codepage="949" Version="$(var.Version)"
+           UpgradeCode="33101BB7-06F6-4BAF-91FE-EC278FF195C3">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"
+             InstallPrivileges="limited" Platform="x64" SummaryCodepage="949" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version is installed." Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="app.ico" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="app.ico" />
+    <Property Id="LEGACYEXE">
+      <RegistrySearch Id="FindSetup" Root="HKCU" Type="raw" Win64="yes"
+        Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\SeonJinYoon.DicomOS" Name="InstallLocation" />
+    </Property>
+    <Condition Message="Remove the EXE installation first or use DICOMcraft-Ortho-Setup.exe to update it.">Installed OR NOT LEGACYEXE</Condition>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+          <Directory Id="INSTALLDIR" Name="DICOMcraft-Ortho-MSI">
+            <Component Id="Viewer" Guid="7B717428-9401-4CEF-BF61-001F18DCAB74" Win64="yes">
+              <File Id="App" Source="$(var.Stage)\DICOMcraft-Ortho.exe" />
+              <File Id="License" Source="$(var.Stage)\LICENSE.txt" />
+              <File Id="ThirdParty" Source="$(var.Stage)\THIRD-PARTY.txt" />
+              <File Id="HipFormat" Source="$(var.Stage)\HIP-FORMAT.md" />
+              <RegistryValue Root="HKCU" Key="Software\DICOMcraft\Ortho" Name="MsiPath"
+                             Value="[INSTALLDIR]" Type="string" KeyPath="yes" />
+              <Shortcut Id="Launch" Directory="ProgramMenuFolder" Name="DICOMcraft Ortho"
+                        Target="[#App]" WorkingDirectory="INSTALLDIR" Icon="app.ico" />
+              <RemoveFolder Id="RemoveAppFolder" Directory="INSTALLDIR" On="uninstall" />
+              <?foreach Entry in Directory;Directory\Background;SystemFileAssociations\.dcm ?>
+                <RegistryKey Root="HKCU" Key="Software\Classes\$(var.Entry)\shell\SeonJinYoon.DicomOS.Analyze">
+                  <RegistryValue Type="string" Value="정형외과 DICOM분석" />
+                  <RegistryValue Type="string" Name="Icon" Value="&quot;[#App]&quot;,0" />
+                  <RegistryValue Type="string" Name="MultiSelectModel" Value="Single" />
+                  <?if $(var.Entry) = Directory ?>
+                    <RegistryValue Type="string" Key="command" Value="&quot;[#App]&quot; &quot;%1&quot;" />
+                  <?elseif $(var.Entry) = Directory\Background ?>
+                    <RegistryValue Type="string" Key="command" Value="&quot;[#App]&quot; &quot;%V&quot;" />
+                  <?else?>
+                    <RegistryValue Type="string" Key="command" Value="&quot;[#App]&quot; --folder-of &quot;%1&quot;" />
+                  <?endif?>
+                </RegistryKey>
+              <?endforeach?>
+            </Component>
+          </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+    </Directory>
+    <Feature Id="Complete" Level="1"><ComponentRef Id="Viewer" /></Feature>
+  </Product>
+</Wix>

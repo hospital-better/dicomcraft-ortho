@@ -8,6 +8,17 @@ use std::{
 const API: &str = "https://api.github.com/repos/hospital-better/dicomcraft-ortho/releases/latest";
 const BASE: &str = "https://github.com/hospital-better/dicomcraft-ortho/releases";
 const FILE: &str = "DICOMcraft-Ortho-Setup.exe";
+const MSI: &str = "DICOMcraft-Ortho.msi";
+
+fn installer() -> &'static str {
+    let msi_dir = std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("DICOMcraft-Ortho-MSI"));
+    if let (Ok(exe), Some(dir)) = (std::env::current_exe(), msi_dir) {
+        if exe.parent() == Some(dir.as_path()) {
+            return MSI;
+        }
+    }
+    FILE
+}
 
 #[derive(Clone)]
 struct Release {
@@ -31,13 +42,17 @@ fn version(s: &str) -> Option<[u32; 3]> {
 }
 
 fn release(v: &serde_json::Value, installed: &str) -> Option<Release> {
+    release_for(v, installed, installer())
+}
+
+fn release_for(v: &serde_json::Value, installed: &str, file: &str) -> Option<Release> {
     let tag = v["tag_name"].as_str()?;
     if v["draft"] != false || v["prerelease"] != false || version(tag)? <= version(installed)? {
         return None;
     }
-    let url = format!("{BASE}/download/{tag}/{FILE}");
+    let url = format!("{BASE}/download/{tag}/{file}");
     let a = v["assets"].as_array()?.iter().find(|a| {
-        a["name"] == FILE && a["browser_download_url"] == url && a["state"] == "uploaded"
+        a["name"] == file && a["browser_download_url"] == url && a["state"] == "uploaded"
     })?;
     let digest = a["digest"].as_str()?.strip_prefix("sha256:")?;
     let size = a["size"].as_u64()?;
@@ -102,8 +117,19 @@ struct Download {
 }
 impl Download {
     fn path(&self) -> PathBuf {
-        self.folder.path().join(FILE)
+        self.folder.path().join(installer())
     }
+    fn launch(&self) -> bool {
+        let mut cmd = if installer() == MSI {
+            let mut msiexec = system("msiexec.exe");
+            msiexec.arg("/i").arg(self.path());
+            msiexec
+        } else {
+            Command::new(self.path())
+        };
+        cmd.spawn().is_ok()
+    }
+
     fn valid(&self, r: &Release) -> bool {
         if self.path().metadata().map(|m| m.len()).ok() != Some(r.size) {
             return false;
@@ -208,7 +234,7 @@ impl Updates {
             ui.label(tr!("새 버전으로 자동 업데이트하시겠습니까?","Update to the new version?"));
             ui.hyperlink_to(tr!("GitHub 변경 사항","Release notes"),format!("{BASE}/tag/{}",r.tag));
             ui.separator();
-            ui.label(tr!("설치 전 HIP에 작업을 저장하세요. 설치 프로그램은 서명되지 않았습니다. 무설치 버전은 아래 링크에서 별도로 받으세요.","Save work to HIP before installing. The installer is unsigned. Portable users can download the standalone app below."));
+            ui.label(tr!("설치 전 HIP에 작업을 저장하세요. 설치 시 Windows에서 게시자를 확인하세요. 무설치 버전은 아래 링크에서 별도로 받으세요.","Save work to HIP before installing. Check the publisher in Windows. Portable users can download the standalone app below."));
             ui.hyperlink_to(tr!("무설치 실행 파일","Portable download"),format!("{BASE}/download/{}/DICOMcraft-Ortho.exe",r.tag));
             if self.failed {ui.colored_label(egui::Color32::GOLD,tr!("다운로드, 검증 또는 실행에 실패했습니다.","Download, verification or launch failed."));}
             if self.pending.is_some(){ui.spinner();ui.label(tr!("다운로드 및 SHA-256 검증 중","Downloading and checking SHA-256"));return}
@@ -216,7 +242,7 @@ impl Updates {
             ui.horizontal(|ui|{
                 if let Some(d)=&self.download {
                     if ui.add_enabled(!busy,egui::Button::new(tr!("저장 완료 · 앱 종료 후 설치","Work saved · Close and install"))).clicked(){
-                        if d.valid(&r) && Command::new(d.path()).spawn().is_ok(){
+                        if d.valid(&r) && d.launch(){
                             self.offer=None;
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }else{self.download=None;self.failed=true;}
@@ -244,6 +270,11 @@ mod tests {
         assert!(release(&v, "1.10.0").is_none());
         assert!(release(&v, "1.11.0").is_none());
         assert!(version("v1.2.3-beta").is_none());
+        let mut msi = v.clone();
+        msi["assets"][0]["name"] = MSI.into();
+        msi["assets"][0]["browser_download_url"] = format!("{BASE}/download/v1.10.0/{MSI}").into();
+        assert!(release_for(&msi, "1.9.9", MSI).is_some());
+        assert!(release_for(&v, "1.9.9", MSI).is_none());
         v["prerelease"] = true.into();
         assert!(release(&v, "1.9.9").is_none());
         v["prerelease"] = false.into();

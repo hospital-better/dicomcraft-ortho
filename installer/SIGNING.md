@@ -52,3 +52,20 @@ Microsoft Entra ID의 **App registrations**에서 릴리스 전용 앱을 만듭
 Get-AuthenticodeSignature -FilePath .\DICOMcraft-Ortho.exe, .\DICOMcraft-Ortho-Setup.exe, .\DICOMcraft-Ortho.msi |
     Select-Object Path, Status, @{Name='Publisher';Expression={$_.SignerCertificate.Subject}}, TimeStamperCertificate
 ```
+
+## 서명된 초안과 정식 공개
+
+Actions → Windows release → Run workflow에서 main을 선택합니다. 두 옵션을 모두 끄면 테스트와 패키징 검증만 수행합니다. `signed_draft`를 켜면 서명한 파일을 GitHub Releases 초안에 올립니다. 이 옵션은 `publish`보다 우선합니다. 초안의 서명과 설치를 확인한 뒤 Releases에서 직접 공개하세요. 같은 버전으로 다시 실행하기 전에 기존 초안을 확인하세요. `publish`만 켜면 서명 검증 후 곧바로 공개합니다. Azure 설정이 없으면 두 서명 모드 모두 실패하며 미서명 파일을 대신 공개하지 않습니다.
+
+## 로컬 SignTool 호환 모드
+
+Neurospine과 같은 환경 변수를 사용할 수 있습니다. Windows SDK와 NSIS를 설치하고 저장소 루트에서 실행합니다. 인증서 저장소의 `DV_SIGN_SHA1`, 로컬 `DV_SIGN_PFX`와 선택적인 `DV_SIGN_PASS`, 또는 Microsoft 서명 클라이언트용 `DV_SIGN_ARGS` 중 하나를 설정합니다. 예를 들어 `/dlib "C:\SDK\Azure.CodeSigning.Dlib.dll" /dmdf "C:\SDK\metadata.json"`을 사용합니다. `DV_SIGNTOOL`과 `DV_SIGN_TS`는 실행 경로와 타임스탬프 서버를 지정합니다. PFX 암호는 로컬 프로세스 명령줄에 노출될 수 있으므로 인증서 저장소나 OIDC를 권장합니다. 키와 암호를 저장소에 올리지 마세요.
+
+```powershell
+./installer/build.ps1 -StageOnly
+$version = (Get-Item target/setup/DICOMcraft-Ortho.exe).VersionInfo.FileVersion
+./installer/package.ps1 -UseDvSigning -Version $version
+./installer/stage-release.ps1 -Stage target/setup -Installers target/installers -Destination target/dist
+```
+
+출력 폴더는 새 경로를 지정하세요. 설치 EXE만 만들 때는 `./installer/build.ps1 -RequireSigning`으로 서명을 강제할 수 있습니다. `stage-release.ps1 -UnsignedDraft`는 미서명 파일의 로컬 검토 전용입니다. 이 명령은 GitHub에 업로드하지 않습니다.

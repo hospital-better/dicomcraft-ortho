@@ -1,4 +1,5 @@
 ﻿param(
+    [switch]$UseDvSigning,
     [Parameter(Mandatory)][string]$Version,
     [string]$Stage = 'target\setup',
     [string]$Destination = 'target\installers',
@@ -10,6 +11,10 @@ $Stage = (Resolve-Path -LiteralPath $Stage).Path
 $Destination = (New-Item -ItemType Directory -Force -Path $Destination).FullName
 if ((Get-Item "$Stage\DICOMcraft-Ortho.exe").VersionInfo.FileVersion -ne $Version) {
     throw 'Unexpected application version'
+}
+if ($UseDvSigning) {
+    . "$PSScriptRoot\sign.ps1"
+    Invoke-DvSigning -Files "$Stage\DICOMcraft-Ortho.exe" -Required
 }
 & "$PSScriptRoot\msi.ps1" -Stage $Stage -Destination $Destination -Version $Version -Tools $Tools
 $setup = "$Destination\DICOMcraft-Ortho-Setup.exe"
@@ -33,4 +38,8 @@ foreach ($file in @($setup, "$Destination\DICOMcraft-Ortho.msi")) {
     }
     $hashes = Get-ChildItem $dest -File -Recurse | Get-FileHash | Select-Object -ExpandProperty Hash
     if ($expected -notin $hashes) { throw "Packaged EXE mismatch in $file" }
+}
+if ($UseDvSigning) {
+    Invoke-DvSigning -Files @($setup, "$Destination\DICOMcraft-Ortho.msi") -Required
+    & "$PSScriptRoot\verify-signature.ps1" -Files @("$Stage\DICOMcraft-Ortho.exe", $setup, "$Destination\DICOMcraft-Ortho.msi")
 }

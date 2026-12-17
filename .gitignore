@@ -23,3 +23,7 @@
 .env.*
 *.pem
 *.key
+*.pfx
+*.p12
+*.pvk
+*.snk

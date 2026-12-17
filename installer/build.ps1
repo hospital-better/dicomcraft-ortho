@@ -1,5 +1,6 @@
-param([switch]$UseBuiltExe,[string]$TestId,[switch]$StageOnly,[string]$Platform='x86_64-pc-windows-gnu')
+param([switch]$RequireSigning,[switch]$UseBuiltExe,[string]$TestId,[switch]$StageOnly,[string]$Platform='x86_64-pc-windows-gnu')
 $ErrorActionPreference='Stop'
+if ($RequireSigning -and ($TestId -or $StageOnly)) { throw 'RequireSigning needs a production package.' }
 Set-Location (Split-Path $PSScriptRoot)
 $nsis=$env:NSIS_MAKENSIS
 if (!$nsis) { $nsis="$HOME\devtools\nsis-3.10\makensis.exe" }
@@ -35,6 +36,8 @@ try {
   }
 } finally { $out.Dispose() }
 if ($StageOnly) { return }
+. "$PSScriptRoot\sign.ps1"
+if (!$TestId) { Invoke-DvSigning -Files "$stage\DICOMcraft-Ortho.exe" -Required:$RequireSigning }
 $setup=Join-Path $PWD 'DICOMcraft-Ortho-Setup.exe'
 $options=@()
 if ($TestId) {
@@ -44,4 +47,5 @@ if ($TestId) {
 }
 & $nsis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DSTAGE=$stage" "/DOUTPUT=$setup" @options "$PSScriptRoot\DicomOS.nsi"
 if ($LASTEXITCODE) {throw 'Installer compilation failed'}
+if (!$TestId) { Invoke-DvSigning -Files $setup -Required:$RequireSigning }
 Get-Item $setup | Select-Object FullName,Length

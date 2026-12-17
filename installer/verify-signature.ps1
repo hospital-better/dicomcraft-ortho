@@ -1,8 +1,7 @@
 ﻿param([Parameter(Mandatory)][string[]]$Files)
 $ErrorActionPreference='Stop'
-$tool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
-    Sort-Object FullName -Descending | Select-Object -First 1
-if (!$tool) { throw 'Windows SDK SignTool is required' }
+. "$PSScriptRoot\sign.ps1"
+$tool = $null
 $publisher = $null
 foreach ($path in $Files) {
     $sig = Get-AuthenticodeSignature -LiteralPath $path
@@ -11,6 +10,7 @@ foreach ($path in $Files) {
     }
     if ($publisher -and $publisher -ne $sig.SignerCertificate.Subject) { throw 'Publisher mismatch' }
     $publisher = $sig.SignerCertificate.Subject
-    & $tool.FullName verify /pa /all /tw /v $path
+    if (!$tool) { $tool = Get-DvSignTool }
+    & $tool verify /pa /all /tw /v $path
     if ($LASTEXITCODE) { throw "Signature verification failed for $path" }
 }

@@ -10,6 +10,11 @@ on:
         type: boolean
         default: false
 
+      signed_draft:
+        description: Sign with Microsoft and save a draft for review without publishing
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 concurrency:
@@ -51,9 +56,24 @@ jobs:
         shell: pwsh
         env:
           VERSION: ${{ steps.app.outputs.version }}
-        run: ./installer/package.ps1 -Version $env:VERSION
+        run: |
+          ./installer/package.ps1 -Version $env:VERSION
+          ./installer/stage-release.ps1 -Stage target/setup -Installers target/installers -Destination target/unsigned-check -UnsignedDraft
+          . ./installer/sign.ps1
+          try {
+            Invoke-DvSigning -Files 'target/setup/DICOMcraft-Ortho.exe' -Required
+            throw 'Signing unexpectedly succeeded without credentials'
+          } catch {
+            if ($_.Exception.Message -ne 'Missing DV_SIGN_* signing credentials.') { throw }
+          }
+          try {
+            ./installer/stage-release.ps1 -Stage target/setup -Installers target/installers -Destination target/rejected
+            throw 'An unsigned build passed release verification'
+          } catch {
+            if ($_.Exception.Message -notlike 'Invalid Authenticode signature*') { throw }
+          }
       - name: Stage only the tested application and notices for signing
-        if: inputs.publish || (github.event_name == 'push' && vars.AZURE_CLIENT_ID != '')
+        if: inputs.publish || inputs.signed_draft || (github.event_name == 'push' && vars.AZURE_CLIENT_ID != '')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: application
@@ -65,12 +85,12 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Note build-only mode
-        if: "!inputs.publish && (github.event_name != 'push' || vars.AZURE_CLIENT_ID == '')"
+        if: "!inputs.publish && !inputs.signed_draft && (github.event_name != 'push' || vars.AZURE_CLIENT_ID == '')"
         run: echo 'Build verification only. No files were signed or published.' >> $env:GITHUB_STEP_SUMMARY
 
   sign:
     needs: build
-    if: inputs.publish || (github.event_name == 'push' && vars.AZURE_CLIENT_ID != '')
+    if: inputs.publish || inputs.signed_draft || (github.event_name == 'push' && vars.AZURE_CLIENT_ID != '')
     runs-on: windows-2022
     timeout-minutes: 25
     permissions:
@@ -137,15 +157,7 @@ jobs:
           exclude-managed-identity-credential: true
       - name: Require valid timestamped signatures on all three files
         shell: pwsh
-        run: |
-          $bin = @('target/setup/DICOMcraft-Ortho.exe','target/installers/DICOMcraft-Ortho.msi','target/installers/DICOMcraft-Ortho-Setup.exe')
-          ./installer/verify-signature.ps1 -Files $bin
-          New-Item target/dist -ItemType Directory | Out-Null
-          Copy-Item -LiteralPath ($bin + @('target/setup/LICENSE.txt','target/setup/THIRD-PARTY.txt')) -Destination target/dist
-          $sums = Get-ChildItem target/dist -File | Sort-Object Name | ForEach-Object {
-            (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() + '  ' + $_.Name
-          }
-          $sums | Set-Content target/dist/SHA256SUMS.txt -Encoding ascii
+        run: ./installer/stage-release.ps1 -Stage target/setup -Installers target/installers -Destination target/dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: signed-windows
@@ -180,5 +192,9 @@ jobs:
           if ($assets.Count -ne 6) { throw 'Incomplete release' }
           gh release create $tag @assets --repo $repo --target $env:GITHUB_SHA --draft --title "DICOMcraft Ortho $env:VERSION for Windows" --generate-notes
           if ($LASTEXITCODE) { throw 'Release upload failed' }
+          if ('${{ inputs.signed_draft }}' -eq 'true') {
+            'Signed draft saved. Review the assets in Releases before publishing.' >> $env:GITHUB_STEP_SUMMARY
+            return
+          }
           gh release edit $tag --repo $repo --draft=false --latest
           if ($LASTEXITCODE) { throw 'Release publication failed' }

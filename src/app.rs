@@ -31,6 +31,7 @@ pub const PRESETS: &[(&str, f64, f64)] = &[
 enum Tool {
     Cup(Kind),
     CupPair,
+    CupEdit,
     WindowLevel,
     Pan,
     Zoom,
@@ -82,6 +83,8 @@ struct View {
     scroll_accum: f32,
     draft: Option<Draft>,
     cup_input: Option<(AKey, Vec<Pos2>)>,
+    marker_drag: Option<(AKey, u64, Kind, usize)>,
+    repair: Option<Kind>,
     moving: bool,
     last_drag_img: Option<Pos2>,
     last_rect: Rect,
@@ -114,6 +117,8 @@ impl Default for View {
             scroll_accum: 0.0,
             draft: None,
             cup_input: None,
+            marker_drag: None,
+            repair: None,
             moving: false,
             last_drag_img: None,
             last_rect: Rect::NOTHING,
@@ -182,6 +187,7 @@ impl View {
 
 pub struct ViewerApp {
     hip: cups::State,
+    updates: crate::updates::Updates,
     lib: Library,
     dec: Decoder,
     views: Vec<View>,
@@ -281,6 +287,7 @@ impl ViewerApp {
         };
         let mut app = ViewerApp {
             hip: Default::default(),
+            updates: Default::default(),
             lib: Library::with_demo(),
             dec: Decoder::new(ctx.clone()),
             views: (0..4).map(|_| View::default()).collect(),
@@ -772,15 +779,30 @@ impl ViewerApp {
         };
     }
 
+    fn commit_markers(&mut self, key: &AKey, g: u64, kind: Kind, pts: &[Pos2], spacing: Option<(f64, f64)>) -> bool {
+        if pts.iter().enumerate().any(|(i, a)| pts[..i].iter().any(|b| a.distance(*b) < 0.01)) { return false; }
+        let Some(mut fit) = Cup::fit(kind, pts, spacing) else { return false };
+        fit.group = g;
+        self.annots.put_cup(key.clone(), fit);
+        self.annots.selected = None;
+        self.clear_cup_notice();
+        self.message = tr!("마커 수정 완료 · Ctrl+Z 되돌리기", "Markers updated · Ctrl+Z to undo").into();
+        true
+    }
+
     fn set_tool(&mut self, t: Tool) {
         self.tool = t;
-        if matches!(t, Tool::Cup(_) | Tool::CupPair) {
+        for v in &mut self.views {
+            v.marker_drag = None;
+            v.repair = None;
+        }
+        if matches!(t, Tool::Cup(_) | Tool::CupPair | Tool::CupEdit) {
             self.show_annots = true;
             self.annots.selected = None;
         }
         for v in &mut self.views {
             v.cup_input = None;
-            if matches!(t, Tool::Cup(_) | Tool::CupPair) {
+            if matches!(t, Tool::Cup(_) | Tool::CupPair | Tool::CupEdit) {
                 v.playing = false;
             }
             v.draft = None;
@@ -938,7 +960,9 @@ impl ViewerApp {
         }
         if del || undo {
             let vi = self.active;
-            let mut handled = self.tool == Tool::CupPair && self.views[vi].cup_input.take().is_some();
+            let repairing = self.views[vi].repair.take().is_some();
+            if repairing { self.views[vi].cup_input = None; }
+            let mut handled = repairing || self.tool == Tool::CupPair && self.views[vi].cup_input.take().is_some();
             if let Tool::Cup(kind) = self.tool {
                 let key = self.current_akey(vi);
                 let group = key.as_ref().and_then(|k| self.hip.selected(k)).unwrap_or(0);
@@ -985,7 +1009,8 @@ impl ViewerApp {
             }
         }
         if esc {
-            if matches!(self.tool, Tool::Cup(_) | Tool::CupPair) {
+            if matches!(self.tool, Tool::Cup(_) | Tool::CupPair | Tool::CupEdit) {
+                self.clear_cup_notice();
                 self.set_tool(Tool::Select);
             }
             for v in &mut self.views {
@@ -1079,7 +1104,7 @@ impl ViewerApp {
         painter.rect_filled(rect, 0.0, Color32::BLACK);
         let is_active = vi == self.active;
         if resp.clicked() || resp.drag_started() || resp.secondary_clicked() {
-            if self.active != vi && matches!(self.tool, Tool::Cup(_) | Tool::CupPair) {
+            if self.active != vi && matches!(self.tool, Tool::Cup(_) | Tool::CupPair | Tool::CupEdit) {
                 self.set_tool(Tool::Select);
             }
             self.active = vi;
@@ -1237,6 +1262,7 @@ impl ViewerApp {
         let akey: AKey = (key.clone(), fi as u32);
         if self.views[vi].cup_input.as_ref().is_some_and(|(k, _)| k != &akey) {
             self.views[vi].cup_input = None;
+            self.views[vi].repair = None;
         }
         if self.active == vi
             && self
@@ -1322,7 +1348,7 @@ impl ViewerApp {
         }
         let focus = self.hip.selected(&akey);
         let group = focus.unwrap_or(0);
-        if focus.is_none() && self.active == vi && matches!(self.tool, Tool::Cup(_) | Tool::CupPair) {
+        if focus.is_none() && self.active == vi && matches!(self.tool, Tool::Cup(_) | Tool::CupPair | Tool::CupEdit) {
             self.set_tool(Tool::Select);
             self.message = tr!(
                 "영상이 변경되었습니다. 측정 카드 또는 새 측정을 선택하세요.",
@@ -1331,6 +1357,51 @@ impl ViewerApp {
             .into();
         }
         let mut removed_point = false;
+        let editing = self.tool == Tool::CupEdit && focus.is_some() && self.active == vi && self.show_annots;
+        if editing && self.views[vi].repair.is_none() {
+            let origin = if resp.secondary_clicked() {
+                removed_point = true;
+                resp.interact_pointer_pos()
+            } else if resp.drag_started_by(PointerButton::Primary) {
+                ui.input(|i| i.pointer.press_origin())
+            } else { None };
+            if let Some(pointer) = origin {
+                let project = |pt| self.image_to_screen(vi, img_rect, pt, frame.width, frame.height);
+                let hit = [Kind::Circle, Kind::Ellipse].into_iter().filter_map(|kind| {
+                    let pts = self.annots.cup(&akey, group, kind)?.marks();
+                    let i = cup_point_at(&pts, pointer, project)?;
+                    Some((kind, i, project(pts[i]).distance_sq(pointer)))
+                }).min_by(|a, b| a.2.total_cmp(&b.2));
+                if let Some((kind, i, _)) = hit {
+                    if removed_point {
+                        let mut pts = self.annots.cup(&akey, group, kind).unwrap().marks();
+                        pts.remove(i);
+                        if !self.commit_markers(&akey, group, kind, &pts, img.pixel_spacing) {
+                            // Keep the last valid fit for Esc, but hide it and prevent stale saves.
+                            self.views[vi].repair = Some(kind);
+                            self.views[vi].cup_input = Some((akey.clone(), pts));
+                        }
+                    } else {
+                        self.views[vi].marker_drag = Some((akey.clone(), group, kind, i));
+                    }
+                }
+            }
+            if resp.drag_stopped_by(PointerButton::Primary) {
+                if let (Some((key, g, kind, i)), Some(p)) = (self.views[vi].marker_drag.take(), ptr_img) {
+                    if key == akey && g == group {
+                        if let Some(shape) = self.annots.cup(&akey, group, kind) {
+                            let mut pts = shape.marks();
+                            if i < pts.len() {
+                                pts[i] = p;
+                                if !self.commit_markers(&akey, group, kind, &pts, img.pixel_spacing) {
+                                    self.message = tr!("도형을 계산할 수 없어 원래 위치로 복원했습니다.", "Invalid fit. Original point restored.").into();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if let (Tool::Cup(kind), true, Some(pointer)) = (
             self.tool,
             self.show_annots && resp.secondary_clicked(),
@@ -1368,22 +1439,26 @@ impl ViewerApp {
                 );
             }
         }
-        if !removed_point && !erasing && (resp.clicked_by(PointerButton::Primary) || resp.secondary_clicked()) {
+        if !editing && !removed_point && !erasing && (resp.clicked_by(PointerButton::Primary) || resp.secondary_clicked()) {
             if let Some(p) = ptr_img {
                 let primary_click = resp.clicked_by(PointerButton::Primary);
                 if primary_click && self.tool == Tool::CupPair {
                     self.views[vi].playing = false;
                     if let Some((circle, ellipse)) = self.annots.pair(&akey, group) {
                         let screen = |pt| self.image_to_screen(vi, img_rect, pt, frame.width, frame.height);
-                        let b = ellipse.pick(circle, p, &screen);
+                        let (sy, sx) = ellipse.spacing.unwrap_or((1., 1.));
+                        let physical = |pt: Pos2| [pt.x as f64 * sx, pt.y as f64 * sy];
+                        let b = if ui.input(|i| i.modifiers.shift) { physical(p) } else { ellipse.pick(circle, p, &screen) };
                         if let Some((_, pts)) = &self.views[vi].cup_input {
-                            let a = ellipse.pick(circle, pts[0], &screen);
-                            if a == b || screen(pts[0]).distance(screen(p)) < 2. {
+                            let a = physical(pts[0]);
+                            if a == b || screen(pts[0]).distance(screen(ellipse.pixel(b))) < 2. {
                                 self.message = tr!("서로 다른 두 교점을 선택하세요.", "Choose two distinct intersections.").into();
                             } else {
                                 let mut updated = ellipse.clone();
+                                updated.use_pair_angle = true;
                                 updated.manual = Some([a, b]);
                                 self.annots.put_cup(akey.clone(), updated);
+                                self.clear_cup_notice();
                                 self.set_tool(Tool::Select);
                                 self.annots.selected = None;
                                 self.message = tr!(
@@ -1409,6 +1484,7 @@ impl ViewerApp {
                         if let Some(mut c) = Cup::fit(kind, pts, img.pixel_spacing) {
                             c.group = group;
                             self.annots.put_cup(akey.clone(), c);
+                            self.hip.notice.clear();
                             self.message = if matches!(key, ImgKey::Demo(_)) {
                                 tr!("연습 영상 · 저장되지 않습니다", "Demo · Not saved").into()
                             } else {
@@ -1653,7 +1729,7 @@ impl ViewerApp {
             for a in self.annots.list(&akey) {
                 if let Shape::Cup(c) = &a.shape {
                     if focus == Some(c.group)
-                        && self.tool == Tool::Cup(c.kind)
+                        && (self.tool == Tool::Cup(c.kind) || self.views[vi].repair == Some(c.kind))
                         && self.views[vi]
                             .cup_input
                             .as_ref()
@@ -1690,7 +1766,10 @@ impl ViewerApp {
                     "Cup {}  {}{}",
                     id + 1,
                     first.side.label(),
-                    ellipse.map(|e| format!("   {:.2}°", e.acute())).unwrap_or_default()
+                    ellipse.map(|e| {
+                        let pair = circle.and_then(|c| e.pair_angle(c)).map(|v| format!("  ·  a–b {v:.2}°")).unwrap_or_default();
+                        format!("   {:.2}°{pair}", e.acute())
+                    }).unwrap_or_default()
                 );
                 let anchor = first
                     .outline()
@@ -1718,7 +1797,7 @@ impl ViewerApp {
                     measurements.push(crate::cup::guides(&painter, c, e, self.annots.cm, &to_screen));
                 }
                 if let Some(e) = ellipse {
-                    crate::cup_overlay::Tip::new(e, &to_screen).paint(&painter);
+                    crate::cup_overlay::Tip::selected(circle, e, &to_screen).paint(&painter);
                 }
                 if self.hip.panel && groups.len() > 1 {
                     continue;
@@ -1732,6 +1811,30 @@ impl ViewerApp {
                 }
             }
             let (circle, ellipse) = groups.get(&group).copied().unwrap_or_default();
+            if editing {
+                for kind in [Kind::Circle, Kind::Ellipse] {
+                    let Some(shape) = self.annots.cup(&akey, group, kind) else { continue };
+                    let mut pts = shape.marks();
+                    if self.views[vi].repair == Some(kind) {
+                        if let Some((_, remaining)) = &self.views[vi].cup_input { pts.clone_from(remaining); }
+                    }
+                    if let (Some((k, g, which, index)), Some(pos)) = (&self.views[vi].marker_drag, ptr_img) {
+                        if *k == akey && *g == group && *which == kind && *index < pts.len() {
+                            pts[*index] = pos;
+                            if let Some(fit) = Cup::fit(kind, &pts, img.pixel_spacing) {
+                                painter.add(egui::Shape::line(fit.outline().into_iter().map(to_screen).collect(),
+                                    Stroke::new(2.2_f32, Color32::WHITE)));
+                            }
+                        }
+                    }
+                    for pt in pts {
+                        let center = to_screen(pt);
+                        let hot = resp.hover_pos().is_some_and(|p| p.distance(center) <= 9.);
+                        painter.circle(center, if hot { 7. } else { 4.5 }, shape.color(), Stroke::new(1.6_f32, Color32::BLACK));
+                        if hot { painter.circle_stroke(center, 9., Stroke::new(1.5_f32, Color32::WHITE)); }
+                    }
+                }
+            }
             if self.tool == Tool::CupPair && self.active == vi {
                 let tip = if circle.is_none() || ellipse.is_none() {
                     tr!("먼저 원과 타원을 그리세요.", "Draw the circle and ellipse first.")
@@ -1887,7 +1990,7 @@ impl ViewerApp {
         }
 
         // right-click menu (a right-drag still changes W/L)
-        if !removed_point {
+        if !editing && !removed_point {
             let menu_resp = resp.clone();
             menu_resp.context_menu(|ui| {
                 ui.set_min_width(220.0);
@@ -2716,6 +2819,9 @@ impl eframe::App for ViewerApp {
         }
         self.text_prompt_window(ctx);
         self.help_window(ctx);
+        if self.screenshot.is_none() {
+            self.updates.show(ctx, !self.hip.idle());
+        }
 
         if self.lib.patients.is_empty() {
             self.nav.timeline = false;

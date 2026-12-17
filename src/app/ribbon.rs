@@ -295,9 +295,9 @@ impl ViewerApp {
                     ctx.request_repaint();
                 }
                 ui.add_space(10.);
-                if ui.available_width() > 275. {
+                if ui.available_width() > 190. {
                     ui.label(
-                        RichText::new(tr!("AI 활용 개발", "Built with AI"))
+                        RichText::new(tr!("부민병원 원재연 과장", "Dr. 원재연 · Bumin Hospital"))
                             .small()
                             .color(Color32::WHITE),
                     )
@@ -364,7 +364,7 @@ impl ViewerApp {
     }
 
     pub(super) fn select_tab(&mut self, t: RibbonTab) {
-        if t != RibbonTab::Measure && matches!(self.tool, Tool::Cup(_) | Tool::CupPair) {
+        if t != RibbonTab::Measure && matches!(self.tool, Tool::Cup(_) | Tool::CupPair | Tool::CupEdit) {
             self.set_tool(Tool::Select);
         }
         if t != RibbonTab::Home {
@@ -804,7 +804,7 @@ impl ViewerApp {
             for kind in [Kind::Circle, Kind::Ellipse] {
                 let on = self.tool == Tool::Cup(kind);
                 let label = trf!("{} · {}점","{} · {} pts", kind.name(), kind.min());
-                let tip = trf!("둘레를 따라 {}점 이상 클릭합니다. 잘못 찍은 점을 우클릭해 빼고 다시 찍으세요. Esc로 마칩니다. 다시 누르면 새로 그립니다.","Click at least {} rim points. Right-click a point to remove. Esc to finish. Press again to redraw.",
+                let tip = trf!("둘레를 따라 {}점 이상 클릭합니다. 잘못 찍은 점을 우클릭해 빼고 다시 찍으세요. Esc로 마칩니다. 다시 선택하면 기존 점을 수정합니다.","Click at least {} rim points. Right-click a point to remove. Esc to finish. Reselect to edit existing points.",
                     kind.min()
                 );
                 let r = big(ui, "", &label, on, &tip);
@@ -846,6 +846,16 @@ impl ViewerApp {
             if r.clicked() {
                 self.cup_start(Tool::CupPair);
             }
+            let edit = big(ui, "", tr!("마커 수정하기", "Edit markers"), self.tool == Tool::CupEdit,
+                tr!("기존 원·타원의 점을 드래그해 옮기거나 우클릭해 삭제합니다.", "Drag an existing marker to move it. Right-click to remove."));
+            let o = edit.rect.center_top() + Vec2::new(0., 18.);
+            let p = ui.painter();
+            let ink = Color32::from_rgb(132, 226, 245);
+            for d in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
+                p.arrow(o, d * 13., Stroke::new(1.6_f32, ink));
+            }
+            p.circle_filled(o, 4., Color32::WHITE);
+            if edit.clicked() { self.cup_start(Tool::CupEdit); }
         });
     }
     fn ribbon_measure(&mut self, ui: &mut Ui) {

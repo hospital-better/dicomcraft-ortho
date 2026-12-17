@@ -4,19 +4,21 @@
 
 <h2 align="center">Download for Windows</h2>
 <p align="center">
-  <a href="https://github.com/vitalumo/dicomcraft-ortho/releases/latest/download/DICOMcraft-Ortho-Setup.exe"><img src="docs/installer.svg" width="286" alt="Download the Windows installer (64-bit)"></a>
+  <a href="https://github.com/hospital-better/dicomcraft-ortho/releases/latest/download/DICOMcraft-Ortho-Setup.exe"><img src="docs/installer.svg" width="286" alt="Download the Windows installer (64-bit)"></a>
   &nbsp;
-  <a href="https://github.com/vitalumo/dicomcraft-ortho/releases/latest/download/DICOMcraft-Ortho.exe"><img src="docs/portable.svg" width="286" alt="Download the portable Windows app (64-bit)"></a>
+  <a href="https://github.com/hospital-better/dicomcraft-ortho/releases/latest/download/DICOMcraft-Ortho.exe"><img src="docs/portable.svg" width="286" alt="Download the portable Windows app (64-bit)"></a>
 </p>
 <p align="center">
-  <a href="https://github.com/vitalumo/dicomcraft-ortho/releases/latest">Release notes</a> &nbsp;·&nbsp;
-  <a href="https://github.com/vitalumo/dicomcraft-ortho/releases/latest/download/SHA256SUMS.txt">SHA-256 checksums</a> &nbsp;·&nbsp;
+  <a href="https://github.com/hospital-better/dicomcraft-ortho/releases/latest">Release notes</a> &nbsp;·&nbsp;
+  <a href="https://github.com/hospital-better/dicomcraft-ortho/releases/latest/download/SHA256SUMS.txt">SHA-256 checksums</a> &nbsp;·&nbsp;
   <a href="README.ko.md">Korean guide</a>
 </p>
 
-Choose the **[installer](https://github.com/vitalumo/dicomcraft-ortho/releases/latest/download/DICOMcraft-Ortho-Setup.exe)** for a Start menu shortcut and File Explorer integration. Choose the **[portable app](https://github.com/vitalumo/dicomcraft-ortho/releases/latest/download/DICOMcraft-Ortho.exe)** to run the viewer directly. Both downloads are unsigned, so Windows may display a publisher warning.
+Choose the **[installer](https://github.com/hospital-better/dicomcraft-ortho/releases/latest/download/DICOMcraft-Ortho-Setup.exe)** for a Start menu shortcut and File Explorer integration. Choose the **[portable app](https://github.com/hospital-better/dicomcraft-ortho/releases/latest/download/DICOMcraft-Ortho.exe)** to run the viewer directly. Both downloads are unsigned, so Windows may display a publisher warning.
 
 **On first launch**, select **English** in the upper-right corner. The app starts in Korean. You can try the demo images before opening your own files.
+
+On Windows, the app checks this repository for a newer stable release at launch and every six hours. The check sends no DICOM data or patient information. You can defer the update. Save your work to HIP before confirming installation.
 
 ## Open a study
 
@@ -36,10 +38,12 @@ Under **Measure**, drag to measure length, draw a region of interest or add arro
 
 1. Select the image and choose **Measure → Cup → New**. Click at least three points along the circular outline.
 2. Select **Ellipse** and place at least five points around the rim. Right-click an incorrect point to remove just that point.
-3. When the outlines intersect twice, the viewer draws the connecting line and its perpendicular bisector. Use **Set points** to specify the intersections manually. The **Labels** toggle shows the lettered points.
+3. When the outlines intersect twice, the viewer draws the connecting line and its perpendicular bisector. Choose **Set points** and select **Yes** to replace both intersections, **No** to use the automatic pair or **Cancel** to keep your current measurement. Hold Shift while picking to disable snapping. The **Labels** toggle shows the lettered points.
 4. Choose **Rt** or **Lt** and enter a note. Select a card to highlight its measurement, or choose **Show all** to compare the cards on the current image.
 
-The gold arc marks the acute angle between the major axis and the line from its endpoint to a minor-axis endpoint. The angle equals `atan(minor axis / major axis)` in degrees. The viewer uses pixels when spacing is unavailable. **Lengths are uncorrected for X-ray magnification.**
+Choose **Edit markers** to drag an existing point or right-click to remove it. If too few points remain, select **Circle** or **Ellipse** to replace a point, or press Esc to restore the last valid outline. Editing an outline clears its previous manual intersections. The green **Save HIP series** button brightens twice when a measurement is ready to save.
+
+The card shows both the fitted ellipse angle and the intersection angle. The first equals atan(minor axis / major axis). For the second, draw the perpendicular bisector of a–b and use its lower intersection with the ellipse in the original image. The angle at a or b is measured between the chord and the line to that intersection. The gold arc switches to this angle when you confirm the points. If the chord midpoint lies outside the ellipse, the intersection angle is unavailable. The viewer uses pixels when spacing is unavailable. **Lengths are uncorrected for X-ray magnification.**
 
 **3D view** overlays an estimated hemisphere based on the ellipse. A single projection cannot establish the true depth direction or implant shape. This software has not been clinically validated or certified as a medical device.
 

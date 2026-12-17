@@ -371,6 +371,7 @@ pub struct Store {
     pub selected: Option<(AKey, u64)>,
     undo: Vec<(AKey, Vec<Ann>)>,
     next: u64,
+    pub completed: u64,
     /// show lengths in cm instead of mm
     pub cm: bool,
 }
@@ -431,6 +432,7 @@ impl Store {
                 if let Shape::Cup(c) = &mut item.shape {
                     if c.group == group {
                         c.manual = None;
+                        c.use_pair_angle = false;
                     }
                 }
             }
@@ -469,6 +471,7 @@ impl Store {
     }
     pub fn put_cup(&mut self, k: AKey, mut c: crate::cup::Cup) {
         c.mark_measured();
+        self.completed = self.completed.wrapping_add(1);
         let group = c.group;
         if let Some(old) = self.list(&k).iter().find_map(|a| match &a.shape {
             Shape::Cup(old) if old.group == group => Some(old),
@@ -503,6 +506,7 @@ impl Store {
 
     pub fn add_tagged(&mut self, k: AKey, shape: Shape, tag: RoiTag) -> u64 {
         self.snapshot(&k);
+        if !matches!(shape, Shape::Cup(_)) { self.completed = self.completed.wrapping_add(1); }
         self.next += 1;
         let id = self.next;
         self.map.entry(k.clone()).or_default().push(Ann { id, shape, tag });

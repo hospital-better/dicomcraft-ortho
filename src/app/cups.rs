@@ -23,7 +23,9 @@ pub(super) struct State {
     focus: Option<Selection>,
     remove: Option<Selection>,
     job: Option<Receiver<ResultMsg>>,
-    notice: String,
+    pub(super) notice: String,
+    last_completed: u64,
+    pulse: Option<f64>,
     report: String,
     file: usize,
     card: usize,
@@ -358,7 +360,7 @@ impl State {
                                     .color(MINT),
                                 );
                                 ui.label(c.values());
-                                angle_warning(ui, Some(&c.ellipse));
+                                angle_warning(ui, Some(&c.circle), Some(&c.ellipse));
                                 ui.label(c.ab());
                                 ui.label(RichText::new(&c.source).small().color(MUTED));
                                 if !c.circle.memo.is_empty() {
@@ -433,7 +435,7 @@ impl State {
             });
     }
 }
-fn angle_warning(ui: &mut egui::Ui, e: Option<&crate::cup::Cup>) {
+fn angle_warning(ui: &mut egui::Ui, circle: Option<&Cup>, e: Option<&Cup>) {
     if let Some(e) = e {
         ui.label(
             RichText::new(trf!("장축 끝점 예각   {:.2}°", "Major-axis tip angle   {:.2}°", e.acute()))
@@ -444,6 +446,17 @@ fn angle_warning(ui: &mut egui::Ui, e: Option<&crate::cup::Cup>) {
             "장축과 장축 끝점에서 단축 끝점으로 이은 선 사이의 각도",
             "Angle between the major axis and the segment joining major and minor tips"
         ));
+        if let Some(c) = circle {
+            let source = if e.manual.is_some() { tr!("직접", "Manual") } else { tr!("자동", "Auto") };
+            if let Some(angle) = e.pair_angle(c) {
+                ui.colored_label(Color32::from_rgb(164, 215, 255),
+                    trf!("교점 기준 예각 · {source}   {angle:.2}°", "Intersection tip · {source}   {angle:.2}°"))
+                    .on_hover_text(tr!("a–b와 한 끝점에서 수직이등분선의 아래쪽 타원 교점까지 이은 선 사이의 각도",
+                    "Angle from a–b to the lower ellipse crossing of its perpendicular bisector"));
+            } else {
+                ui.colored_label(WARN, tr!("교점 기준 예각  —  교점 확인", "Intersection tip  —  Check points"));
+            }
+        }
     }
     ui.colored_label(
         WARN,
@@ -555,12 +568,15 @@ impl ViewerApp {
         self.hip.notice.clear();
         self.hip.remove = None;
     }
+    pub(super) fn clear_cup_notice(&mut self) {
+        self.hip.notice.clear();
+    }
     pub(super) fn cup_start(&mut self, t: Tool) {
         let Some(k) = self.current_akey(self.active) else { return };
         let groups = self.annots.groups(&k);
         let g = match self.hip.selected(&k) {
             Some(g) => g,
-            None if groups.len() == 1 && (t == Tool::CupPair || self.annots.pair(&k, groups[0]).is_none()) => groups[0],
+            None if groups.len() == 1 => groups[0],
             None if groups.is_empty() => 0,
             _ => {
                 self.hip.notice = tr!(
@@ -571,6 +587,27 @@ impl ViewerApp {
                 return;
             }
         };
+        if let Some(kind) = self.views[self.active].repair {
+            if t == Tool::Cup(kind) {
+                let remaining = self.views[self.active].cup_input.take();
+                self.set_tool(t);
+                self.views[self.active].cup_input = remaining;
+                self.hip.notice.clear();
+            } else {
+                self.hip.notice = trf!("{} 도구로 점을 보충하거나 Esc로 복원하세요.", "Use {} to replace a point, or Esc to restore.", kind.name());
+            }
+            return;
+        }
+        if t == Tool::CupEdit && self.annots.cup(&k, g, Kind::Circle).is_none() && self.annots.cup(&k, g, Kind::Ellipse).is_none() {
+            self.hip.notice = tr!("먼저 원 또는 타원을 완성하세요.", "Complete an outline before editing markers.").into();
+            return;
+        }
+        if let (Tool::Cup(kind), Some((key, pts))) = (self.tool, &self.views[self.active].cup_input) {
+            if *key == k && !pts.is_empty() && self.annots.cup(&k, g, kind).is_none_or(|c| c.marks() != *pts) {
+                self.hip.notice = tr!("수정 중인 점을 완성하거나 Esc로 취소하세요.", "Finish editing the points or cancel with Esc.").into();
+                return;
+            }
+        }
         if t == Tool::CupPair && self.annots.pair(&k, g).is_none() {
             self.hip.notice = tr!(
                 "원과 타원을 모두 그린 뒤 교점을 지정하세요.",
@@ -579,8 +616,38 @@ impl ViewerApp {
             .into();
             return;
         }
-        self.focus_card(k, g);
+        if t == Tool::CupPair {
+            let (circle, ellipse) = self.annots.pair(&k, g).unwrap();
+            if ellipse.intersections(circle).is_some_and(|points| points.len() == 2) {
+                let answer = rfd::MessageDialog::new()
+                    .set_title(trf!("Cup {} · 교점 선택", "Cup {} · Intersections", g + 1))
+                    .set_description(tr!("자동 교점 두 개를 직접 지정한 점으로 바꾸시겠습니까?\n\n예  ·  영상에서 두 점을 다시 선택합니다.\n아니요  ·  자동 교점으로 예각을 계산합니다.\n취소  ·  현재 측정을 유지합니다.",
+                        "Override the two automatic intersections?\n\nYes  ·  Pick two points on the image.\nNo  ·  Use the automatic points for the angle.\nCancel  ·  Keep this measurement."))
+                    .set_buttons(rfd::MessageButtons::YesNoCancel).show();
+                match answer {
+                    rfd::MessageDialogResult::No => {
+                        let mut auto = ellipse.clone();
+                        auto.manual = None;
+                        auto.use_pair_angle = true;
+                        self.annots.put_cup(k.clone(), auto);
+                        self.focus_card(k, g);
+                        self.hip.notice = tr!("자동 교점을 적용했습니다.", "Automatic intersections applied.").into();
+                        return;
+                    }
+                    rfd::MessageDialogResult::Yes => (),
+                    _ => return,
+                }
+            }
+        }
+        self.focus_card(k.clone(), g);
         self.set_tool(t);
+        if let Tool::Cup(kind) = t {
+            if let Some(shape) = self.annots.cup(&k, g, kind) {
+                self.views[self.active].cup_input = Some((k, shape.marks()));
+            }
+        } else if t == Tool::CupPair {
+            self.hip.notice = tr!("두 교점을 선택하세요. Shift로 자동 맞춤을 끕니다.", "Select two points. Hold Shift to disable snapping.").into();
+        }
     }
     pub(super) fn save_hip(&mut self) {
         if !self.hip.idle() {
@@ -663,7 +730,7 @@ impl ViewerApp {
                     .selected(k)
                     .and_then(|g| self.annots.cup(k, g, kind))
                     .is_none_or(|c| c.marks() != *pts),
-                Tool::CupPair => true,
+                Tool::CupPair | Tool::CupEdit => true,
                 _ => false,
             };
             if incomplete {
@@ -713,7 +780,7 @@ impl ViewerApp {
             self.hip.focus = None;
             self.hip.remove = None;
             self.hip.notice.clear();
-            if matches!(self.tool, Tool::Cup(_) | Tool::CupPair) {
+            if matches!(self.tool, Tool::Cup(_) | Tool::CupPair | Tool::CupEdit) {
                 self.set_tool(Tool::Select);
             }
         }
@@ -785,7 +852,19 @@ impl ViewerApp {
             });
             ui.add_space(4.);
             self.cup_tools(ui);
-            let status = if let Some(g) = self.hip.selected(&k) {
+            if let (Tool::Cup(kind), Some(g)) = (self.tool, self.hip.selected(&k)) {
+                if self.annots.cup(&k, g, kind).is_some()
+                    && ui.small_button(trf!("{} 다시 그리기", "Redraw {}", kind.name())).clicked()
+                {
+                    self.views[vi].cup_input = Some((k.clone(), Vec::new()));
+                    self.hip.notice = tr!("새 윤곽을 완성하세요. Esc로 복원합니다.", "Finish the new outline or press Esc to restore.").into();
+                }
+            }
+            let status = if let Some(kind) = self.views[vi].repair {
+                trf!("{} 버튼으로 점 보충 · Esc 복원", "Use {} to add a point · Esc restores", kind.name())
+            } else if self.tool == Tool::CupEdit {
+                tr!("점 드래그 이동 · 우클릭 삭제 · Esc 종료", "Drag to move · Right-click to remove · Esc to exit").into()
+            } else if let Some(g) = self.hip.selected(&k) {
                 trf!(
                     "Cup {} 선택  ·  점 우클릭으로 수정",
                     "Cup {} selected · Right-click to remove a point",
@@ -812,28 +891,48 @@ impl ViewerApp {
             .iter()
             .map(|k| self.annots.list(k).iter().filter(|a| !matches!(a.shape, Shape::Cup(_))).count())
             .sum::<usize>();
-        let enabled = n + other > 0 && incomplete == 0 && self.hip.idle() && self.lib.scanning == 0 && !self.lib.has_demo();
-        if ui
-            .add_enabled(
-                enabled,
-                egui::Button::new(
-                    RichText::new(trf!(
-                        "시리즈 HIP 저장 · Cup {n} / 주석 {other}",
-                        "Save HIP · {n} Cups / {other} notes"
-                    ))
-                    .strong(),
-                )
-                .min_size(Vec2::new(ui.available_width(), 32.))
-                .fill(Color32::from_rgb(38, 91, 146)),
-            )
-            .on_hover_text(tr!(
-                "이 시리즈의 모든 DICOM, 주석, 카드 및 JPG를 저장합니다.",
-                "Save all DICOM files, annotations, cards and JPGs in this series."
-            ))
-            .clicked()
-        {
+        let pending = self.views[vi].cup_input.as_ref().is_some_and(|(key, pts)| {
+            match self.tool {
+                Tool::Cup(kind) => self.hip.selected(key).and_then(|g| self.annots.cup(key, g, kind))
+                    .is_none_or(|shape| shape.marks() != *pts),
+                Tool::CupEdit | Tool::CupPair => true,
+                _ => false,
+            }
+        });
+        let enabled = n + other > 0 && incomplete == 0 && !pending && self.hip.idle()
+            && self.lib.scanning == 0 && !self.lib.has_demo();
+        let now = ui.input(|i| i.time);
+        if self.hip.last_completed != self.annots.completed {
+            self.hip.last_completed = self.annots.completed;
+            self.hip.pulse = enabled.then_some(now);
+        }
+        let elapsed = self.hip.pulse.map_or(2., |start| now - start);
+        let glow = if enabled && (0.0..1.6).contains(&elapsed) {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(25));
+            (std::f64::consts::PI * elapsed / 0.8).sin().powi(2) as f32
+        } else { 0. };
+        let title = trf!("시리즈 HIP 저장   ·   Cup {n} / 주석 {other}", "Save HIP series   ·   {n} Cups / {other} notes");
+        ui.add_space(4.);
+        let button = ui.add_enabled(enabled, egui::Button::new(
+            RichText::new(title).strong().size(15.).color(if enabled { Color32::WHITE } else { MUTED }))
+            .min_size(Vec2::new(ui.available_width(), 47.))
+            .rounding(8.)
+            .fill(if enabled { Color32::from_rgb(0, 105 + (glow * 27.) as u8, 72) } else { Color32::from_rgb(37, 65, 61) })
+            .stroke(Stroke::new(1.5 + glow, if enabled { Color32::from_rgb(91, 237, 171) } else { Color32::from_rgb(76, 109, 105) })))
+            .on_hover_text(tr!("이 시리즈의 모든 DICOM, 주석, 카드 및 JPG를 저장합니다.",
+                "Save all DICOM files, annotations, cards and JPGs in this series."));
+        if enabled {
+            let color = Color32::from_rgba_unmultiplied(111, 255, 188, (glow * 175.) as u8);
+            ui.painter().rect_stroke(button.rect.expand(2. + glow), 10., Stroke::new(2., color));
+            let base = button.rect.left_bottom() + Vec2::new(9., -2.);
+            ui.painter().line_segment([base, base + Vec2::new(button.rect.width()-18., 0.)],
+                Stroke::new(2., Color32::from_rgb(1, 74, 53)));
+        }
+        if button.clicked() {
+            self.hip.pulse = None;
             self.save_hip();
         }
+        ui.add_space(4.);
         ui.label(
             RichText::new(tr!(
                 "주석은 HIP에만 저장됩니다. DICOM 재열기 시 초기화됩니다.",
@@ -929,7 +1028,7 @@ impl ViewerApp {
                                         },
                                     );
                                 }
-                                angle_warning(ui, e);
+                                angle_warning(ui, c, e);
                             })
                             .response;
                         click = ui

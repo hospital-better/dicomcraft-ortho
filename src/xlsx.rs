@@ -139,12 +139,13 @@ fn write(path: &Path, files: &[Opened]) -> Result<usize, Box<dyn std::error::Err
         tr!("HIP 파일명", "HIP file"),
         tr!("원본 파일명", "Source"),
         "JPG",
+        tr!("교점 예각 (°)", "Intersection (°)"),
     ];
     header(
         &mut data,
         data_name,
         &[
-            110, 85, 150, 156, 80, 125, 125, 130, 234, 86, 440, 120, 116, 106, 106, 100, 84, 85, 90, 84, 242, 225, 369,
+            110, 85, 150, 156, 80, 125, 125, 130, 234, 86, 440, 120, 116, 106, 106, 100, 84, 85, 90, 84, 242, 225, 369, 150,
         ],
         &cols,
     )?;
@@ -237,7 +238,7 @@ fn write(path: &Path, files: &[Opened]) -> Result<usize, Box<dyn std::error::Err
                 review
                     .write_blank(row, 1, &fmt(0x102233, 0xFFFFFF))?
                     .insert_image_with_offset(row, 1, &img, x, y)?;
-                review.write_string_with_format(row, 4, format!("{}\n\n{:.2}°", side, c.ellipse.acute()), &accent)?;
+                review.write_string_with_format(row, 4, format!("{}\n{} {:.2}°\na–b {}", side, tr!("축", "Axis"), c.ellipse.acute(), c.pair_angle_deg.map(|v| format!("{v:.2}°")).unwrap_or_else(|| "--".into())), &accent)?;
                 review.write_string_with_format(row, 5, geometry(c), &cell)?;
                 for (col, value) in [
                     (2, (j + 1) as f64),
@@ -259,6 +260,9 @@ fn write(path: &Path, files: &[Opened]) -> Result<usize, Box<dyn std::error::Err
                 let number = cell.clone().set_num_format("0.00").set_align(Align::Right);
                 for (col, v) in [(12, c.ellipse.acute()), (13, c.diameter), (14, c.major), (15, c.minor)] {
                     data.write_number_with_format(row, col, v, &number)?;
+                }
+                if let Some(v) = c.pair_angle_deg {
+                    data.write_number_with_format(row, 24, v, &number)?;
                 }
                 if let Some(v) = c.distance {
                     data.write_number_with_format(row, 16, v, &number)?;

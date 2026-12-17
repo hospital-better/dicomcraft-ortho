@@ -39,6 +39,7 @@ mod render;
 mod roi_file;
 mod single;
 mod xlsx;
+mod updates;
 
 use std::path::PathBuf;
 

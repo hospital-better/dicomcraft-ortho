@@ -67,6 +67,8 @@ pub struct Cup {
     pub measured_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manual: Option<[[f64; 2]; 2]>,
+    #[serde(default)]
+    pub use_pair_angle: bool,
 }
 
 // Pivoted elimination of the small normalized least-squares system.
@@ -159,6 +161,7 @@ impl Cup {
             measured_on: None,
             measured_at: None,
             manual: None,
+            use_pair_angle: false,
             group: 0,
             side: Laterality::default(),
             memo: String::new(),
@@ -326,6 +329,29 @@ fn dist(a: Point, b: Point) -> f64 {
 }
 
 impl Cup {
+    /// The lower intersection in unrotated image coordinates, independent of
+    /// point order, viewport rotation, flips and pixel aspect ratio.
+    pub fn chord_tip(&self, [mut a, mut b]: [Point; 2]) -> Option<(Point, Point, Point, f64)> {
+        if a[0] > b[0] || (a[0] == b[0] && a[1] > b[1]) {
+            std::mem::swap(&mut a, &mut b);
+        }
+        let len = dist(a, b);
+        if !len.is_finite() || len < self.radii[0].max(self.radii[1]) * 1e-5 {
+            return None;
+        }
+        let axis = sub(b, a).map(|v| v / len);
+        let normal = [-axis[1], axis[0]];
+        let mid = add(a, axis, len / 2.);
+        let cuts = self.cuts(mid, normal);
+        let &[lo, hi] = cuts.as_slice() else { return None };
+        if !(lo < 0. && hi > 0.) { return None; }
+        let r = add(mid, normal, hi);
+        let angle = hi.atan2(len / 2.).to_degrees();
+        Some((a, b, r, angle))
+    }
+    pub fn pair_angle(&self, circle: &Cup) -> Option<f64> {
+        self.chord_tip(self.manual.or_else(|| self.intersections(circle)?.try_into().ok())?).map(|t| t.3)
+    }
     pub fn pick(&self, circle: &Cup, p: Pos2, screen: &dyn Fn(Pos2) -> Pos2) -> Point {
         let (sy, sx) = self.spacing.unwrap_or((1., 1.));
         let d = |q: Point| screen(self.pixel(q)).distance(screen(p));
@@ -488,7 +514,7 @@ pub fn guides(p: &egui::Painter, circle: &Cup, ellipse: &Cup, cm: bool, screen: 
             }
         }
         if ellipse.labels {
-            let tip = crate::cup_overlay::Tip::new(ellipse, screen);
+            let tip = crate::cup_overlay::Tip::selected(Some(circle), ellipse, screen);
             draw_labels(
                 p,
                 &g.nodes.into_iter().map(pt).collect::<Vec<_>>(),
@@ -560,6 +586,17 @@ mod tests {
         )
         .unwrap();
         assert!((c.radii[0] - 10.).abs() < 1e-6);
+    }
+    #[test]
+    fn chord_tip_is_order_independent_and_uses_lower_rim() {
+        let e = sample(Kind::Ellipse, 12, 0., 0., 20., 10., 0.); // 0.5 mm/px
+        let [a, b] = [[-8., 1.], [8., 1.]];
+        let angle = e.chord_tip([a, b]).unwrap().3;
+        assert!((angle - 4_f64.atan2(8.).to_degrees()).abs() < 1e-4);
+        assert_eq!(angle, e.chord_tip([b, a]).unwrap().3);
+        assert!(e.chord_tip([a, a]).is_none());
+        assert!(e.chord_tip([[20., 0.], [24., 0.]]).is_none());
+        assert!((e.chord_tip([[-10., 0.], [10., 0.]]).unwrap().3 - e.acute()).abs() < 1e-4);
     }
     #[test]
     fn count_crossings_tangencies_and_coincidence() {

@@ -25,6 +25,8 @@ pub struct Card {
     pub major: f64,
     pub minor: f64,
     pub distance: Option<f64>,
+    #[serde(default)]
+    pub pair_angle_deg: Option<f64>,
     pub full: String,
     pub crop: String,
 }
@@ -53,6 +55,7 @@ impl Card {
             diameter: c.radii[0] * 2.,
             major: a.max(b) * 2.,
             minor: a.min(b) * 2.,
+            pair_angle_deg: pair.and_then(|ab| e.chord_tip(ab)).map(|t| t.3),
             distance: pair.map(|[p, q]| (p[0] - q[0]).hypot(p[1] - q[1])),
             full: format!("images/{image:04}.png"),
             crop: format!("labels/{image:04}-{}.jpg", c.group),
@@ -300,7 +303,7 @@ fn labelled(full: &RgbImage, card: &Card) -> Result<RgbImage, String> {
             dot(&mut out, project(p), 4, [255; 3]);
         }
     }
-    let tip = crate::cup_overlay::Tip::new(e, &project);
+    let tip = crate::cup_overlay::Tip::selected(Some(c), e, &project);
     let font = FontRef::try_from_slice(epaint_default_fonts::HACK_REGULAR).map_err(|e| e.to_string())?;
     if let Some(guide) = pair(c, e).and_then(|ab| Construction::new(c, e, ab)) {
         let pt = |q| project(e.pixel(q));
@@ -346,15 +349,16 @@ fn labelled(full: &RgbImage, card: &Card) -> Result<RgbImage, String> {
         &font,
         Pos2::new(16., sh as f32 + 111.),
         &format!(
-            "Acute angle {:.2} deg   |   X-ray magnification NOT corrected{}",
+            "Axis {:.2} deg | a-b {} | X-ray uncorrected{}",
             e.acute(),
+            e.pair_angle(c).map(|a| format!("{a:.2} deg")).unwrap_or_else(|| "--".into()),
             if e.model { "   |   3D estimate" } else { "" }
         ),
         22.,
     );
 
     let box_center = tip.raster(&mut out, sh);
-    let label = format!("{:.2}°", e.acute());
+    let label = format!("{:.2}°", tip.deg);
     let width = label
         .chars()
         .map(|ch| font.as_scaled(40.).h_advance(font.glyph_id(ch)))
@@ -539,6 +543,7 @@ fn validate(files: &zip::Files) -> Result<Manifest, String> {
             return Err(tr!("측정 카드 정보 불일치", "Inconsistent card").into());
         }
         let check = Card::new(c.image, c.frame, c.source.clone(), a, b);
+        c.pair_angle_deg = check.pair_angle_deg;
         let same = |x: f64, y: f64| (x - y).abs() < 1e-6 * x.abs().max(1.);
         if !same(c.diameter, check.diameter)
             || !same(c.major, check.major)
@@ -782,6 +787,7 @@ pub fn csv(files: &[Opened]) -> String {
         tr!("길이 보정", "Calibration"),
         "JPG",
         tr!("측정일", "Measurement date"),
+        tr!("교점 기준 예각 (deg)", "Intersection angle (deg)"),
     ];
     for i in 1..=count {
         for title in names {
@@ -826,6 +832,7 @@ pub fn csv(files: &[Opened]) -> String {
                 tr!("X-ray 확대율 미보정", "X-ray magnification uncorrected").into(),
                 field(&filename(i, f, j, c)),
                 field(c.measured_on()),
+                c.pair_angle_deg.map(|a| format!("{a:.6}")).unwrap_or_default(),
             ]);
         }
         row.resize(header.len(), String::new());

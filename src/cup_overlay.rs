@@ -15,10 +15,24 @@ pub struct Tip {
     vertex: Pos2,
     opposite: Pos2,
     minor: Pos2,
-    deg: f32,
+    pub(crate) deg: f32,
     normal: Vec2,
 }
 impl Tip {
+    pub fn selected(circle: Option<&Cup>, e: &Cup, project: &dyn Fn(Pos2) -> Pos2) -> Self {
+        if e.use_pair_angle || e.manual.is_some() {
+            if let Some((a, b, r, deg)) = circle.and_then(|c| crate::hip::pair(c, e)).and_then(|ab| e.chord_tip(ab)) {
+                let vertex = project(e.pixel(a));
+                let opposite = project(e.pixel(b));
+                let minor = project(e.pixel(r));
+                return Self {
+                    vertex, opposite, minor, deg: deg as f32,
+                    normal: (minor - vertex.lerp(opposite, 0.5)).normalized(),
+                };
+            }
+        }
+        Self::new(e, project)
+    }
     pub fn new(e: &Cup, project: &dyn Fn(Pos2) -> Pos2) -> Self {
         let (o, mut u, mut v, k) = basis(e, project);
         let (_, _, a, b) = e.axes();

@@ -2381,18 +2381,6 @@ impl ViewerApp {
     }
 }
 
-/// The original stores received images under `ImagePath=` in `PacsPlus.ini` ([Local] section).
-fn pacsplus_image_dir() -> Option<PathBuf> {
-    let ini = std::path::Path::new("C:\\PACSPLUS\\PPW 5.1\\PacsPlus.ini");
-    let bytes = std::fs::read(ini).ok()?;
-    let text = String::from_utf8_lossy(&bytes);
-    let dir = text
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("ImagePath="))
-        .map(|s| PathBuf::from(s.trim()))
-        .unwrap_or_else(|| PathBuf::from("C:\\PACSPLUS\\PPW 5.1\\Image"));
-    dir.is_dir().then_some(dir)
-}
 #[cfg(test)]
 fn sync_target(src: &Geom, current: Option<&Geom>, geoms: &[Option<Geom>]) -> Option<usize> {
     sync_target_from(src, current, None, geoms)

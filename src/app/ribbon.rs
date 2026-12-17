@@ -381,12 +381,6 @@ impl ViewerApp {
             ui.close_menu();
             self.cmd_open_folder(ctx);
         }
-        if let Some(dir) = pacsplus_image_dir() {
-            if ui.button(tr!("🏥 PACSPLUS 영상 폴더", "PACSPLUS folder")).clicked() {
-                ui.close_menu();
-                self.open_paths(vec![dir], ctx);
-            }
-        }
         ui.menu_button(tr!("🕘 최근 폴더", "Recent folders"), |ui| {
             if self.recent.is_empty() {
                 ui.label(tr!("최근에 연 폴더가 없습니다", "No recent folders"));
@@ -566,19 +560,6 @@ impl ViewerApp {
             .clicked()
             {
                 self.cmd_open_folder(ctx);
-            }
-            if let Some(dir) = pacsplus_image_dir() {
-                if big(
-                    ui,
-                    "🏥",
-                    "PACSPLUS",
-                    false,
-                    &trf!("원본 프로그램이 받아 둔 영상 폴더:\n{}", "PACSPLUS folder {}", dir.display()),
-                )
-                .clicked()
-                {
-                    self.open_paths(vec![dir], ctx);
-                }
             }
             column(ui, |ui| {
                 let r = small(ui, "🕘", tr!("최근 폴더 ▾", "Recent ▾"), false, "");

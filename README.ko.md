@@ -41,6 +41,8 @@ PNG와 태그를 내보낼 때 환자 정보가 포함될 수 있습니다.
 
 ## 빌드
 
+[Windows 릴리스 자동 서명 설정](installer/SIGNING.md)에서 Azure 조직 인증과 GitHub 연결 방법을 확인할 수 있습니다.
+
 Rust와 Windows용 빌드 도구가 설치된 환경에서 아래 명령을 실행합니다. Windows GNU 도구 체인은 w64devkit의 bin 폴더를 PATH에 추가하거나 로컬 Cargo 설정에서 dlltool 경로를 지정합니다.
 
 ```powershell

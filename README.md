@@ -14,7 +14,7 @@
   <a href="README.ko.md">Korean guide</a>
 </p>
 
-Choose the **[installer](https://github.com/hospital-better/dicomcraft-ortho/releases/latest/download/DICOMcraft-Ortho-Setup.exe)** for a Start menu shortcut and File Explorer integration. Choose the **[portable app](https://github.com/hospital-better/dicomcraft-ortho/releases/latest/download/DICOMcraft-Ortho.exe)** to run the viewer directly. Both downloads are unsigned, so Windows may display a publisher warning.
+Choose the **[installer](https://github.com/hospital-better/dicomcraft-ortho/releases/latest/download/DICOMcraft-Ortho-Setup.exe)** for a Start menu shortcut and File Explorer integration. Choose the **[portable app](https://github.com/hospital-better/dicomcraft-ortho/releases/latest/download/DICOMcraft-Ortho.exe)** to run the viewer directly. Versions through 1.17.1 are unsigned. Verify the publisher and the signature of each new download in Windows.
 
 **On first launch**, select **English** in the upper-right corner. The app starts in Korean. You can try the demo images before opening your own files.
 
@@ -71,6 +71,10 @@ cargo build --release --locked
 ```
 
 The executable is `target\release\DICOMcraft-Ortho.exe`. To package it, install NSIS 3, set `NSIS_MAKENSIS` to the path of `makensis.exe`, and run `.\installer\build.ps1` after fetching the Windows GNU dependencies. Run `.\installer\check.ps1` to test installation, upgrade and removal in an isolated test location.
+
+## Windows release signing
+
+The [Windows release workflow](.github/workflows/windows-release.yml) supports Microsoft Artifact Signing for the portable EXE, Setup EXE and MSI. Signing requires a validated Azure Public Trust profile. See the [setup guide in Korean](installer/SIGNING.md).
 
 ## License
 

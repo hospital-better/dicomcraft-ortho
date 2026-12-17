@@ -143,10 +143,10 @@ impl Tip {
         let mid = arc[18];
         let badge = self.badge(
             mid,
-            Rect::from_min_max(pos2(0., 0.), pos2(out.width() as f32, h as f32 + 40.)),
-            vec2(164., 56.),
+            Rect::from_min_max(pos2(0., 0.), pos2(out.width() as f32, h as f32 + 120.)),
+            vec2(492., 168.),
         );
-        for (color, w) in [(INK, 4), (GOLD, 2)] {
+        for (color, w) in [(INK, 12), (GOLD, 6)] {
             let mut line = |a: Pos2, b: Pos2, r: i32| {
                 let n = (a.distance(b).ceil() as usize).clamp(1, 4096);
                 for i in 0..=n {
@@ -169,7 +169,7 @@ impl Tip {
             }
             line(mid, badge.clamp(mid), w);
             for seg in arc.windows(2) {
-                line(seg[0], seg[1], w + 2);
+                line(seg[0], seg[1], w + 6);
             }
             for q in [self.vertex, self.minor, self.opposite] {
                 line(q, q, w * 2);
@@ -177,7 +177,7 @@ impl Tip {
         }
         for y in badge.top() as u32..badge.bottom() as u32 {
             for x in badge.left() as u32..badge.right() as u32 {
-                let col = if badge.shrink(3.).contains(pos2(x as f32, y as f32)) {
+                let col = if badge.shrink(9.).contains(pos2(x as f32, y as f32)) {
                     INK
                 } else {
                     GOLD
@@ -285,7 +285,7 @@ impl Shell {
         if det.abs() < 0.001 {
             return;
         }
-        for y in 24..24 + h {
+        for y in 72..72 + h {
             for x in 0..img.width() {
                 let d = pos2(x as f32, y as f32) - self.o;
                 let col = Self::shade(self.k, cross(d, self.v) / det, cross(self.u, d) / det);

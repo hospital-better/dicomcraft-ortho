@@ -152,6 +152,7 @@ fn write(path: &Path, files: &[Opened]) -> Result<usize, Box<dyn std::error::Err
     data.set_tab_color(0x366794);
     let mut row = 4u32;
     let mut count = 0;
+    let jpg_names = hip::filenames(files);
     for (i, file) in files.iter().enumerate() {
         let entries = file.entries()?;
         let mut crops = Crops::default();
@@ -159,6 +160,7 @@ fn write(path: &Path, files: &[Opened]) -> Result<usize, Box<dyn std::error::Err
         let hip_name = hip::name(&file.path);
         for j in 0..file.data.cards.len().max(1) {
             let card = file.data.cards.get(j);
+            let description = card.map(|c| file.series_for(c)).unwrap_or(&p.series);
             let (side, memo, measured) = card.map_or(("", "", ""), |c| (c.circle.side.label(), c.circle.memo.as_str(), c.measured_on()));
             let even = row % 2 == 0;
             let cell = fmt(if even { 0xF1F6FA } else { 0xFFFFFF }, 0x15334B).set_text_wrap();
@@ -179,7 +181,7 @@ fn write(path: &Path, files: &[Opened]) -> Result<usize, Box<dyn std::error::Err
             );
             let source = format!(
                 "{}\n\n{}   {}\n{}   {}\n\n{}",
-                display(&p.series),
+                display(description),
                 tr!("검사", "Study"),
                 display(&p.study),
                 tr!("측정", "Measured"),
@@ -218,7 +220,7 @@ fn write(path: &Path, files: &[Opened]) -> Result<usize, Box<dyn std::error::Err
             review.write_string_with_format(row, 6, &note, &cell)?;
             data.set_row_height_pixels(row, (lines(memo, 53) * 21 + 12).clamp(42, 535) as u32)?;
             data.write_number_with_format(row, 1, (i + 2) as f64, &cell)?;
-            for (col, value) in [(3, &p.id), (4, &p.name), (5, &p.sex), (9, &p.series), (21, &hip_name)] {
+            for (col, value) in [(3, &p.id), (4, &p.name), (5, &p.sex), (9, description), (21, &hip_name)] {
                 data.write_string_with_format(row, col, value, &cell)?;
             }
             for (col, value) in [(6, p.birth.as_str()), (7, p.study.as_str()), (8, measured)] {
@@ -226,7 +228,7 @@ fn write(path: &Path, files: &[Opened]) -> Result<usize, Box<dyn std::error::Err
             }
             if let Some(c) = card {
                 let jpg = crops.render(&entries, c)?;
-                let filename = hip::filename(i, file, j, c);
+                let filename = jpg_names[i][j].clone();
                 let img = Image::new_from_buffer(&jpg)?;
                 let scale = ((PHOTO - 16) as f64 / img.width()).min((HEIGHT - 16) as f64 / img.height());
                 let x = (PHOTO - (img.width() * scale).round() as u32) / 2;

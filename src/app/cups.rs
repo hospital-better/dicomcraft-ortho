@@ -39,13 +39,28 @@ fn surface(on: bool) -> egui::Frame {
         .rounding(7.)
         .inner_margin(10.)
 }
+fn keep_both(conflicts: usize) -> Option<bool> {
+    let answer = rfd::MessageDialog::new()
+        .set_title(tr!("같은 이름의 파일이 있습니다", "File name conflict"))
+        .set_description(trf!("파일 {conflicts}개가 이미 있습니다. 기존 파일을 유지하고 새 이름으로 저장할까요?\n\n예  ·  새 파일명에 (2), (3) 등을 붙입니다.\n아니요  ·  같은 이름의 파일을 덮어씁니다.\n취소  ·  저장하지 않습니다.",
+            "{conflicts} file(s) already exist. Save with new names?\n\nYes  ·  Add (2), (3) etc. and keep the originals.\nNo  ·  Overwrite matching files.\nCancel  ·  Stop saving."))
+        .set_buttons(rfd::MessageButtons::YesNoCancel)
+        .show();
+    match answer {
+        rfd::MessageDialogResult::Yes => Some(true),
+        rfd::MessageDialogResult::No => Some(false),
+        _ => None,
+    }
+}
 fn save_as(ext: &str, name: &str) -> Option<PathBuf> {
     let mut path = rfd::FileDialog::new().add_filter(ext, &[ext]).set_file_name(name).save_file()?;
     if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
         path.as_mut_os_string().push(format!(".{ext}"));
-        if path.exists() {
-            return None;
-        }
+    }
+    if path.exists() && keep_both(1)? {
+        let base = hip::name(&path);
+        let parent = path.parent()?;
+        return Some(parent.join(hip::unique_name(&base, |s| parent.join(s).exists())));
     }
     Some(path)
 }
@@ -192,11 +207,20 @@ impl State {
         self.run(move || ResultMsg::Restored(hip::restore(&f)));
     }
     pub fn export_jpg(&mut self) {
+        if !self.idle() || self.files.is_empty() { return; }
         if let Some(folder) = rfd::FileDialog::new().pick_folder() {
             let files = self.files.clone();
+            let mut batch = hip::Batch::new(&folder, &files);
+            if batch.conflicts() > 0 {
+                match keep_both(batch.conflicts()) {
+                    Some(true) => batch.rename(&folder),
+                    Some(false) => (),
+                    None => return,
+                }
+            }
             self.run(move || {
-                ResultMsg::Saved(match hip::export_jpg(&folder, &files) {
-                    Ok(n) => trf!("JPG {n}건 + CSV · {}", "{n} JPGs + CSV · {}", folder.display()),
+                ResultMsg::Saved(match hip::export_jpg(&folder, &files, &batch) {
+                    Ok(n) => trf!("JPG {n}건 + CSV · {}", "{n} JPGs + CSV · {}", folder.join(&batch.table).display()),
                     Err(e) => trf!("내보내기 실패 · {e}", "Export failed · {e}"),
                 })
             });
@@ -206,7 +230,7 @@ impl State {
         if !self.idle() || self.files.is_empty() {
             return;
         }
-        let Some(path) = save_as("xlsx", "Cup-measurements.xlsx") else {
+        let Some(path) = save_as("xlsx", &hip::report_name("xlsx")) else {
             return;
         };
         let files = self.files.clone();
@@ -226,7 +250,7 @@ impl State {
         if self.files.is_empty() || !self.idle() {
             return;
         }
-        let Some(path) = save_as("csv", "Cup-measurements.csv") else {
+        let Some(path) = save_as("csv", &hip::report_name("csv")) else {
             return;
         };
         self.report = match hip::atomic(&path, hip::csv(&self.files).as_bytes()) {

@@ -55,7 +55,9 @@ Open one HIP file to resume editing, or open several from **Home** to review the
 
 - **Excel** places each annotated image beside its measurements and notes. A second sheet provides sortable data.
 - **CSV** uses one row per HIP file with separate columns for each card. Import patient IDs as text to preserve leading zeros.
-- **JPG** writes one annotated crop per card and a matching CSV to an empty folder. The filename includes the spreadsheet row and card number.
+- **JPG** writes one annotated crop per card and a matching CSV. Crops use 3,000 pixels on the long edge of the X-ray region, 300 dpi and JPEG quality 98. Resampling does not restore missing source detail. The viewer draws no patient name or memo on the crop. Inspect the original for burned-in identifiers before sharing.
+- The JPG filename is patient name–ID–age–sex–acquisition date–analysis date–side and memo. Unknown fields use NA. The filenames themselves contain patient data. If multiple cards would have the same name, the app adds a number.
+- CSV and XLSX default to Cup-measurements-YYYYMMDD-HHMMSS in local time. On a conflict, keep both files with numbered names, overwrite or cancel. The CSV bundled with a JPG export lists the final names. Different image descriptions within the same patient, study and series are retained.
 
 **Privacy:** HIP archives, exports and filenames may contain identifiable patient data. They are unencrypted. Keep them in an approved location and keep patient files out of GitHub issues.
 

@@ -129,7 +129,7 @@ pub struct Patient {
     pub study: String,
     pub series: String,
 }
-pub fn suggested_name(h: &dicom_load::Header, count: usize, stamp: &str) -> String {
+fn shot(h: &dicom_load::Header) -> (String, String) {
     use chrono::NaiveDate;
     let parse = |v: &str| NaiveDate::parse_from_str(v, "%Y%m%d").ok();
     let taken = parse(&h.acquisition_date).or_else(|| parse(&h.study_date));
@@ -145,26 +145,30 @@ pub fn suggested_name(h: &dicom_load::Header, count: usize, stamp: &str) -> Stri
                 .map(|v| v.to_string())
                 .unwrap_or_else(|_| h.patient_age.clone())
         });
-    let clean = |s: &str| {
-        let t: String = s
-            .trim()
-            .chars()
-            .take(44)
-            .map(|c| {
-                if c.is_control() || "<>:/|?*".contains(c) || c == '"' || c == char::from(92) {
-                    '_'
-                } else {
-                    c
-                }
-            })
-            .collect();
-        let t = t.trim_matches([' ', '.']);
-        if t.is_empty() {
-            "NA".to_owned()
-        } else {
-            t.to_owned()
-        }
-    };
+    (date, age)
+}
+fn clean(s: &str) -> String {
+    let t: String = s
+        .trim()
+        .chars()
+        .take(44)
+        .map(|c| {
+            if c.is_control() || "<>:/|?*".contains(c) || c == '"' || c == char::from(92) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let t = t.trim_matches([' ', '.']);
+    if t.is_empty() {
+        "NA".to_owned()
+    } else {
+        t.to_owned()
+    }
+}
+pub fn suggested_name(h: &dicom_load::Header, count: usize, stamp: &str) -> String {
+    let (date, age) = shot(h);
     let when = chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%d-%H%M%S").unwrap_or_else(|_| chrono::Local::now().naive_local());
     format!(
         "{date}-{count}-{}-{}-{}-{}-{}.hip",
@@ -186,6 +190,18 @@ pub struct Opened {
     pub path: PathBuf,
     pub data: Manifest,
     checksum: u32,
+    origins: std::collections::HashMap<usize, Origin>,
+}
+#[derive(Clone)]
+struct Origin {
+    series: String,
+    taken: String,
+    age: String,
+}
+impl Opened {
+    pub fn series_for(&self, c: &Card) -> &String {
+        self.origins.get(&c.image).map(|o| &o.series).unwrap_or(&self.patient.series)
+    }
 }
 pub struct Job {
     pub card: Card,
@@ -198,19 +214,10 @@ pub fn name(p: &Path) -> String {
 }
 
 pub fn atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    use std::fs::OpenOptions;
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)
-        .map_err(|e| e.to_string())?;
-    let result = file.write_all(bytes).and_then(|_| file.sync_all());
-    drop(file);
-    result.and_then(|_| fs::rename(&temp, path)).map_err(|e| {
-        let _ = fs::remove_file(temp);
-        e.to_string()
-    })
+    let folder = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut temp = tempfile::NamedTempFile::new_in(folder).map_err(|e| e.to_string())?;
+    temp.write_all(bytes).and_then(|_| temp.as_file().sync_all()).map_err(|e| e.to_string())?;
+    temp.persist(path).map(|_| ()).map_err(|e| format!("{} · {}", path.display(), e.error))
 }
 fn png(img: &RgbImage) -> Result<Vec<u8>, String> {
     let mut out = Cursor::new(Vec::new());
@@ -232,7 +239,7 @@ fn dot(img: &mut RgbImage, p: Pos2, r: i32, col: [u8; 3]) {
 fn line(img: &mut RgbImage, a: Pos2, b: Pos2, col: [u8; 3]) {
     let n = (a.distance(b).ceil() as usize).clamp(1, 8192);
     for i in 0..=n {
-        dot(img, a.lerp(b, i as f32 / n as f32), 1, col);
+        dot(img, a.lerp(b, i as f32 / n as f32), 3, col);
     }
 }
 fn text(img: &mut RgbImage, font: &FontRef, p: Pos2, s: &str, size: f32) {
@@ -280,17 +287,19 @@ fn labelled(full: &RgbImage, card: &Card) -> Result<RgbImage, String> {
     if w == 0 || h == 0 || !ratio.is_finite() || ratio <= 0. {
         return Err(tr!("영상 밖의 측정입니다.", "Measurement outside image").into());
     }
-    let scale = 1000. / (w as f32).max(h as f32 * ratio);
+    // Render the source crop and vector measurements directly at print size.
+    // Enlarging a small source does not create new radiographic information.
+    let scale = 3000. / (w as f32).max(h as f32 * ratio);
     let (sw, sh) = (
         (w as f32 * scale).round().max(1.) as u32,
         (h as f32 * scale * ratio).round().max(1.) as u32,
     );
     let crop = image::imageops::crop_imm(full, x, y, w, h);
-    let resized = image::imageops::resize(&*crop, sw, sh, image::imageops::FilterType::Triangle);
-    let mut out = RgbImage::new(sw.max(900) + 48, sh + 136);
+    let resized = image::imageops::resize(&*crop, sw, sh, image::imageops::FilterType::Lanczos3);
+    let mut out = RgbImage::new(sw.max(2700) + 144, sh + 408);
     let ox = (out.width() - sw) / 2;
-    image::imageops::replace(&mut out, &resized, ox.into(), 24);
-    let project = |pt: Pos2| Pos2::new(ox as f32 + (pt.x - x as f32) * scale, 24. + (pt.y - y as f32) * scale * ratio);
+    image::imageops::replace(&mut out, &resized, ox.into(), 72);
+    let project = |pt: Pos2| Pos2::new(ox as f32 + (pt.x - x as f32) * scale, 72. + (pt.y - y as f32) * scale * ratio);
     if e.model {
         crate::cup_overlay::Shell::new(c, e, &project).raster(&mut out, sh);
     }
@@ -300,7 +309,7 @@ fn labelled(full: &RgbImage, card: &Card) -> Result<RgbImage, String> {
             line(&mut out, project(seg[0]), project(seg[1]), [color[0], color[1], color[2]])
         }
         for p in shape.marks() {
-            dot(&mut out, project(p), 4, [255; 3]);
+            dot(&mut out, project(p), 12, [255; 3]);
         }
     }
     let tip = crate::cup_overlay::Tip::selected(Some(c), e, &project);
@@ -312,9 +321,9 @@ fn labelled(full: &RgbImage, card: &Card) -> Result<RgbImage, String> {
         }
         if e.labels {
             let free = tip.label_space(
-                egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(out.width() as f32, sh as f32 + 40.)),
-                egui::vec2(164., 56.),
-                20.,
+                egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(out.width() as f32, sh as f32 + 120.)),
+                egui::vec2(492., 168.),
+                60.,
             );
             let nodes: Vec<_> = guide.nodes.into_iter().map(pt).collect();
             let mut used: Vec<Pos2> = vec![];
@@ -323,47 +332,47 @@ fn labelled(full: &RgbImage, card: &Card) -> Result<RgbImage, String> {
                 let mut pos = q;
                 for j in 0..72 {
                     let t = (j % 12) as f32 * std::f32::consts::TAU / 12.;
-                    pos = q + egui::Vec2::angled(t) * (24. + (j / 12) as f32 * 14.);
+                    pos = q + egui::Vec2::angled(t) * (72. + (j / 12) as f32 * 42.);
                     if free(pos)
-                        && pos.x > 14.
-                        && pos.y > 14.
-                        && pos.x < out.width() as f32 - 14.
-                        && pos.y < sh as f32 + 33.
-                        && used.iter().all(|u| u.distance(pos) > 29.)
-                        && nodes.iter().all(|u| u.distance(pos) > 17.)
+                        && pos.x > 42.
+                        && pos.y > 42.
+                        && pos.x < out.width() as f32 - 42.
+                        && pos.y < sh as f32 + 99.
+                        && used.iter().all(|u| u.distance(pos) > 87.)
+                        && nodes.iter().all(|u| u.distance(pos) > 51.)
                     {
                         break;
                     }
                 }
                 used.push(pos);
                 line(&mut out, q, pos, [235; 3]);
-                dot(&mut out, q, 5, [0; 3]);
-                dot(&mut out, q, 3, [130, 255, 170]);
-                dot(&mut out, pos, 14, [10, 18, 27]);
-                text(&mut out, &font, pos + egui::vec2(-7., 7.), &label, 26.);
+                dot(&mut out, q, 15, [0; 3]);
+                dot(&mut out, q, 9, [130, 255, 170]);
+                dot(&mut out, pos, 42, [10, 18, 27]);
+                text(&mut out, &font, pos + egui::vec2(-21., 21.), &label, 78.);
             }
         }
     }
     text(
         &mut out,
         &font,
-        Pos2::new(16., sh as f32 + 111.),
+        Pos2::new(48., sh as f32 + 333.),
         &format!(
             "Axis {:.2} deg | a-b {} | X-ray uncorrected{}",
             e.acute(),
             e.pair_angle(c).map(|a| format!("{a:.2} deg")).unwrap_or_else(|| "--".into()),
             if e.model { "   |   3D estimate" } else { "" }
         ),
-        22.,
+        66.,
     );
 
     let box_center = tip.raster(&mut out, sh);
     let label = format!("{:.2}°", tip.deg);
     let width = label
         .chars()
-        .map(|ch| font.as_scaled(40.).h_advance(font.glyph_id(ch)))
+        .map(|ch| font.as_scaled(120.).h_advance(font.glyph_id(ch)))
         .sum::<f32>();
-    text(&mut out, &font, box_center + egui::vec2(-width / 2., 12.), &label, 40.);
+    text(&mut out, &font, box_center + egui::vec2(-width / 2., 36.), &label, 120.);
     let side = match c.side {
         crate::cup::Laterality::Unset => "?",
         _ => c.side.label(),
@@ -372,7 +381,7 @@ fn labelled(full: &RgbImage, card: &Card) -> Result<RgbImage, String> {
     text(
         &mut out,
         &font,
-        Pos2::new(16., sh as f32 + 75.),
+        Pos2::new(48., sh as f32 + 225.),
         &format!(
             "Cup {}  {}   D {:.2}   Axes {:.2} x {:.2}   a-b {}  {}",
             c.group + 1,
@@ -383,14 +392,15 @@ fn labelled(full: &RgbImage, card: &Card) -> Result<RgbImage, String> {
             ab,
             card.unit
         ),
-        24.,
+        72.,
     );
     Ok(out)
 }
 fn jpg(img: &RgbImage) -> Result<Vec<u8>, String> {
     let mut bytes = vec![];
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 95)
-        .encode_image(img)
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 98);
+    encoder.set_pixel_density(image::codecs::jpeg::PixelDensity::dpi(300));
+    encoder.encode_image(img)
         .map_err(|e| e.to_string())?;
     Ok(bytes)
 }
@@ -607,6 +617,8 @@ pub fn open(path: PathBuf) -> Result<Opened, String> {
     let data = validate(&entries)?;
     // Always use the original DICOM rather than a renamed HIP session in the viewer.
     let mut patient = Patient::default();
+    let mut origins = std::collections::HashMap::new();
+    let mut descriptions = Vec::new();
     if data.version == 2 {
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
         let tmp = dir.path().join("header.dcm");
@@ -616,6 +628,7 @@ pub fn open(path: PathBuf) -> Result<Opened, String> {
             let end = start + it.frames as usize;
             let used = data.cards.iter().any(|c| (start..end).contains(&c.image))
                 || data.annotations.iter().any(|(n, _, _)| (start..end).contains(&(n + 1)));
+            let first = start;
             start = end;
             if !used {
                 continue;
@@ -626,11 +639,14 @@ pub fn open(path: PathBuf) -> Result<Opened, String> {
             if h.frames != it.frames {
                 return Err("Frame count mismatch".into());
             }
-            if !patient.series.is_empty() && !h.series_desc.is_empty() && patient.series != h.series_desc {
-                return Err("Conflicting Series Description".into());
+            // SeriesDescription is display text. Identity was verified above
+            // using the patient fields, StudyInstanceUID and SeriesInstanceUID.
+            if !h.series_desc.is_empty() && !descriptions.contains(&h.series_desc) {
+                descriptions.push(h.series_desc.clone());
             }
-            if !h.series_desc.is_empty() {
-                patient.series = h.series_desc;
+            let (taken, age) = shot(&h);
+            for c in data.cards.iter().filter(|c| (first..end).contains(&c.image)) {
+                origins.insert(c.image, Origin { series: h.series_desc.clone(), taken: taken.clone(), age: age.clone() });
             }
             patient.id = h.patient_id;
             patient.name = h.patient_name;
@@ -639,7 +655,9 @@ pub fn open(path: PathBuf) -> Result<Opened, String> {
             patient.study = iso_date(&h.study_date);
         }
     }
+    patient.series = descriptions.join(" / ");
     Ok(Opened {
+        origins,
         patient,
         path,
         data,
@@ -682,27 +700,56 @@ fn field(s: &str) -> String {
     };
     format!("\"{prefix}{}\"", s.replace('"', "\"\""))
 }
-pub(super) fn filename(i: usize, f: &Opened, j: usize, c: &Card) -> String {
-    let stem: String = f
-        .path
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .chars()
-        .take(55)
-        .map(|x| if x.is_alphanumeric() || x == '-' { x } else { '_' })
-        .collect();
-    format!(
-        "row{:04}_{stem}_card{:02}_img{:04}_cup{:02}_{}.jpg",
-        i + 2,
-        j + 1,
-        c.image,
-        c.circle.group + 1,
-        match c.circle.side {
-            crate::cup::Laterality::Unset => "NA",
-            s => s.label(),
-        }
-    )
+pub fn report_name(ext: &str) -> String {
+    format!("Cup-measurements-{}.{ext}", chrono::Local::now().format("%Y%m%d-%H%M%S"))
+}
+
+fn filename(f: &Opened, c: &Card) -> String {
+    let p = &f.patient;
+    let o = f.origins.get(&c.image);
+    let taken = o.map(|o| o.taken.clone()).unwrap_or_else(|| p.study.replace('-', ""));
+    let age = o.map(|o| o.age.as_str()).unwrap_or("");
+    let measured = c.measured_on().replace('-', "");
+    let side = match c.circle.side {
+        crate::cup::Laterality::Unset => "",
+        s => s.label(),
+    };
+    let memo = c.circle.memo.trim();
+    let label = match (side, memo) {
+        ("", "") => format!("Cup{}", c.circle.group + 1),
+        ("", _) => memo.into(),
+        (_, "") => side.into(),
+        _ if memo.eq_ignore_ascii_case(side) => memo.into(),
+        _ => format!("{side}-{memo}"),
+    };
+    let fields = [p.name.as_str(), &p.id, age, &p.sex, &taken, &measured, &label];
+    let mut stem = Vec::new();
+    for (value, max) in fields.iter().zip([30, 28, 8, 8, 8, 8, 44]) {
+        let mut units = 0;
+        let part: String = value.chars().take_while(|c| {
+            units += c.len_utf16();
+            units <= max
+        }).collect();
+        stem.push(clean(&part));
+    }
+    format!("{}.jpg", stem.join("-"))
+}
+
+pub fn unique_name(base: &str, mut taken: impl FnMut(&str) -> bool) -> String {
+    if !taken(base) { return base.to_owned(); }
+    let (stem, ext) = base.rsplit_once('.').unwrap_or((base, ""));
+    for n in 2.. {
+        let next = format!("{stem} ({n}).{ext}");
+        if !taken(&next) { return next; }
+    }
+    unreachable!()
+}
+
+pub(super) fn filenames(files: &[Opened]) -> Vec<Vec<String>> {
+    let mut used = std::collections::HashSet::new();
+    files.iter().map(|f| f.data.cards.iter().map(|c| {
+        unique_name(&filename(f, c), |s| !used.insert(s.to_lowercase()))
+    }).collect()).collect()
 }
 // Regenerate from the lossless preview even for archives saved before tip arcs.
 #[derive(Default)]
@@ -720,43 +767,88 @@ impl Crops {
         jpg(&labelled(&self.last.as_ref().unwrap().1, c)?)
     }
 }
-pub fn export_jpg(folder: &Path, files: &[Opened]) -> Result<usize, String> {
+pub struct Batch {
+    pub table: String,
+    names: Vec<Vec<String>>,
+    replace: std::collections::HashSet<String>,
+}
+impl Batch {
+    pub fn new(folder: &Path, files: &[Opened]) -> Self {
+        let table = report_name("csv");
+        let names = filenames(files);
+        let replace = names.iter().flatten().chain(std::iter::once(&table))
+            .filter(|name| folder.join(name).exists()).cloned().collect();
+        Self { table, names, replace }
+    }
+    pub fn conflicts(&self) -> usize { self.replace.len() }
+    pub fn rename(&mut self, folder: &Path) {
+        let mut used = std::collections::HashSet::new();
+        for key in self.names.iter_mut().flatten().chain(std::iter::once(&mut self.table)) {
+            *key = unique_name(key, |s| folder.join(s).exists() || !used.insert(s.to_lowercase()));
+        }
+        self.replace.clear();
+    }
+}
+
+pub fn export_jpg(folder: &Path, files: &[Opened], batch: &Batch) -> Result<usize, String> {
     let stage = tempfile::tempdir_in(folder).map_err(|e| e.to_string())?;
     let mut names = vec![];
     for (i, f) in files.iter().enumerate() {
         let entries = f.entries()?;
         let mut crops = Crops::default();
         for (j, c) in f.data.cards.iter().enumerate() {
-            let key = filename(i, f, j, c);
+            let key = &batch.names[i][j];
             let bytes = crops.render(&entries, c)?;
-            fs::write(stage.path().join(&key), bytes).map_err(|e| e.to_string())?;
+            fs::write(stage.path().join(key), bytes).map_err(|e| e.to_string())?;
             names.push(key);
         }
     }
-    let table = "Cup-measurements.csv";
-    fs::write(stage.path().join(table), csv(files)).map_err(|e| e.to_string())?;
-    names.push(table.into());
-    if let Some(key) = names.iter().find(|k| folder.join(k).exists()) {
-        return Err(format!("File already exists · {key}"));
-    }
-    let mut created = vec![];
-    for key in &names {
+    fs::write(stage.path().join(&batch.table), csv_named(files, &batch.names)).map_err(|e| e.to_string())?;
+    names.push(&batch.table);
+    // Stage the whole batch before touching existing files. Keep backups on
+    // the destination volume so a locked CSV cannot destroy older images.
+    let mut installed: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
+    for (i, key) in names.iter().enumerate() {
         let dest = folder.join(key);
-        let result = fs::OpenOptions::new().create_new(true).write(true).open(&dest).and_then(|mut out| {
-            created.push(dest);
-            std::io::copy(&mut fs::File::open(stage.path().join(key))?, &mut out)?;
-            out.sync_all()
-        });
-        if let Err(e) = result {
-            for p in created {
-                let _ = fs::remove_file(p);
+        let attempt = (|| -> std::io::Result<()> {
+            let backup = if batch.replace.contains(*key) && dest.exists() {
+                if !dest.symlink_metadata()?.is_file() {
+                    return Err(std::io::Error::other("Not a regular file"));
+                }
+                let old = stage.path().join(format!("previous-{i}"));
+                fs::copy(&dest, &old)?;
+                Some(old)
+            } else { None };
+            if backup.is_some() {
+                fs::rename(stage.path().join(key), &dest)?;
+            } else {
+                // Exclusive creation also protects files created after confirmation.
+                let mut output = fs::OpenOptions::new().create_new(true).write(true).open(&dest)?;
+                installed.push((dest.clone(), None));
+                std::io::copy(&mut fs::File::open(stage.path().join(key))?, &mut output)?;
+                return output.sync_all();
             }
-            return Err(e.to_string());
+            installed.push((dest.clone(), backup));
+            Ok(())
+        })();
+        if let Err(err) = attempt {
+            let mut failed = false;
+            for (path, old) in installed.into_iter().rev() {
+                let result = if let Some(old) = old { fs::rename(old, path) } else { fs::remove_file(path) };
+                failed |= result.is_err();
+            }
+            if failed {
+                return Err(format!("{err} · Recovery folder: {}", stage.keep().display()));
+            }
+            return Err(format!("{} · {err}", dest.display()));
         }
     }
     Ok(names.len() - 1)
 }
 pub fn csv(files: &[Opened]) -> String {
+    csv_named(files, &filenames(files))
+}
+fn csv_named(files: &[Opened], names_by_card: &[Vec<String>]) -> String {
     let count = files.iter().map(|f| f.data.cards.len()).max().unwrap_or(0);
     let mut header = vec![tr!("HIP 파일명", "HIP file").to_string(), tr!("측정 수", "Card count").to_string()];
     header.extend(
@@ -788,6 +880,7 @@ pub fn csv(files: &[Opened]) -> String {
         "JPG",
         tr!("측정일", "Measurement date"),
         tr!("교점 기준 예각 (deg)", "Intersection angle (deg)"),
+        tr!("영상 시리즈 설명", "Image series description"),
     ];
     for i in 1..=count {
         for title in names {
@@ -830,9 +923,10 @@ pub fn csv(files: &[Opened]) -> String {
                 .to_string(),
                 format!("{:.6}", c.ellipse.acute()),
                 tr!("X-ray 확대율 미보정", "X-ray magnification uncorrected").into(),
-                field(&filename(i, f, j, c)),
+                field(&names_by_card[i][j]),
                 field(c.measured_on()),
                 c.pair_angle_deg.map(|a| format!("{a:.6}")).unwrap_or_default(),
+                field(f.series_for(c)),
             ]);
         }
         row.resize(header.len(), String::new());
@@ -911,7 +1005,13 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sample.dcm");
         fs::write(&path, include_bytes!("../tests/synthetic.dcm")).unwrap();
-        let uid = dicom_load::read_header(&path).unwrap().series_uid;
+        let mut header = dicom_load::read_header(&path).unwrap();
+        let uid = header.series_uid.clone();
+        let mut identity = None;
+        verify(&header, &uid, &mut identity).unwrap();
+        assert!(verify(&header, "wrong series", &mut identity).is_err());
+        header.patient_id.push('X');
+        assert!(verify(&header, &uid, &mut identity).is_err());
         let mut opened = vec![];
         let mut st = Store::default();
         for count in 1..=2 {
@@ -944,7 +1044,10 @@ mod tests {
             }
             let output = dir.join(format!("case-{count}.hip"));
             let other = dir.join("other.dcm");
-            fs::copy(&path, &other).unwrap();
+            let mut second = fs::read(&path).unwrap();
+            let desc = second.windows(10).position(|b| b == b"\x08\x00\x3e\x10LO\x02\x00AP").unwrap();
+            second[desc + 8..desc + 10].copy_from_slice(b"LT");
+            fs::write(&other, second).unwrap();
             let mut src = SeriesSave::default();
             src.view.zoom = 1.2;
             src.paths = vec![(path.clone(), name(&path)), (other.clone(), name(&other))];
@@ -976,23 +1079,54 @@ mod tests {
         assert_eq!(restore(&opened[1]).unwrap().data.cards.len(), 2);
         assert_eq!(opened[0].data.cards[0].measured_on(), "");
         assert!(!opened[1].data.cards[0].measured_on().is_empty());
-        assert_eq!(opened[1].patient.series, "AP");
+        assert_eq!(opened[1].patient.series, "AP / LT");
+        assert_eq!(opened[1].series_for(&opened[1].data.cards[0]), "AP");
         assert_eq!(opened[1].patient.study, "2026-01-01");
         opened[1].patient.id = "000047".into();
         opened[1].patient.birth = "1975-04-18".into();
         opened[1].patient.sex = "F".into();
         let folder = tempfile::tempdir().unwrap();
-        assert_eq!(export_jpg(folder.path(), &opened).unwrap(), 3);
-        assert!(export_jpg(folder.path(), &opened).is_err());
+        let batch = Batch::new(folder.path(), &opened);
+        assert_eq!(batch.conflicts(), 0);
+        assert_eq!(export_jpg(folder.path(), &opened, &batch).unwrap(), 3);
+        let mut copies = Batch::new(folder.path(), &opened);
+        assert!(copies.conflicts() >= 3);
+        copies.rename(folder.path());
+        assert_ne!(copies.names, batch.names);
+        assert_eq!(copies.conflicts(), 0);
+        assert!(batch.names[1][0].starts_with("TEST 0-000047-NA-F-20260101-"));
+        assert!(batch.names[1][0].ends_with("-Rt-검사, 메모.jpg"));
+        let original = folder.path().join(&batch.names[1][0]);
+        let before = fs::read(&original).unwrap();
+        assert!(!before.windows(6).any(|w| w == b"TEST 0"));
+        assert!(before.windows(5).any(|w| w == [1, 1, 44, 1, 44])); // 300 dpi in JFIF
+        assert_eq!(export_jpg(folder.path(), &opened, &copies).unwrap(), 3);
+        assert_eq!(fs::read(&original).unwrap(), before);
+        assert_eq!(fs::read_to_string(folder.path().join(&copies.table)).unwrap(), csv_named(&opened, &copies.names));
+        let overwrite = Batch::new(folder.path(), &opened);
+        fs::write(&original, b"old file").unwrap();
+        assert_eq!(export_jpg(folder.path(), &opened, &overwrite).unwrap(), 3);
+        assert_eq!(fs::read(&original).unwrap(), before);
+        let rollback = Batch::new(folder.path(), &opened);
+        let blocker = folder.path().join(&rollback.table);
+        if !blocker.exists() {
+            fs::create_dir(&blocker).unwrap();
+            fs::write(&original, b"keep this").unwrap();
+            assert!(export_jpg(folder.path(), &opened, &rollback).is_err());
+            assert_eq!(fs::read(&original).unwrap(), b"keep this");
+            fs::write(&original, before).unwrap();
+        }
         assert_eq!(crate::xlsx::export(&dir.join("measurements.xlsx"), &opened).unwrap(), 3);
         let table = csv(&opened);
         assert!(table.contains("AP") && table.contains("TEST0") && table.contains("2026-01-01"));
-        assert_eq!(fs::read_to_string(folder.path().join("Cup-measurements.csv")).unwrap(), table);
+        assert_eq!(fs::read_to_string(folder.path().join(&batch.table)).unwrap(), table);
         for (i, f) in opened.iter().enumerate() {
             for (j, c) in f.data.cards.iter().enumerate() {
-                let key = filename(i, f, j, c);
+                let key = batch.names[i][j].clone();
+                assert!(key.contains(c.circle.side.label()));
                 assert!(table.contains(&key));
-                assert!(image::open(folder.path().join(key)).is_ok())
+                let im = image::open(folder.path().join(key)).unwrap();
+                assert!(im.width().max(im.height()) >= 3000);
             }
         }
         assert_eq!(table.lines().count(), 3);

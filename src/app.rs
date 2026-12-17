@@ -2039,10 +2039,12 @@ impl ViewerApp {
             .default_width(460.0)
             .show(ctx, |ui| {
                 ui.collapsing(
-                    tr!("작성자 및 이용 조건 · Freeware", "Author and license · Freeware"),
+                    tr!("개발 배경 및 이용 조건 · Freeware", "Development and license · Freeware"),
                     |ui| {
                         egui::ScrollArea::vertical().max_height(210.).show(ui, |ui| {
                             ui.set_max_width(580.);
+                            ui.label(crate::development_credits());
+                            ui.separator();
                             ui.label(include_str!("../LICENSE"));
                         });
                     },

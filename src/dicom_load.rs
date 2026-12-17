@@ -1352,6 +1352,18 @@ fn decode_jpeg_frame(data: &[u8], p: &Params) -> LoadResult<Frame> {
     // Some writers pad fragments or put junk before SOI.
     let start = data.windows(2).position(|w| w == [0xFF, 0xD8]).unwrap_or(0);
     let data = &data[start..];
+    if crate::jpeg12::matches(data) {
+        if p.spp != 1 {
+            return Err("12-bit JPEG Extended requires monochrome pixels".into());
+        }
+        let px = crate::jpeg12::decode(data, p.cols as usize, p.rows as usize)
+            .map_err(|e| format!("JPEG Extended (12-bit): {e}"))?;
+        let mut q = p.clone();
+        q.bits_alloc = 16;
+        q.bits_stored = 12;
+        q.high_bit = 11;
+        return convert_frame(&px, &q);
+    }
     match decode_jpeg_bytes(data, p) {
         Ok(f) => Ok(f),
         Err(e) => {
@@ -1554,4 +1566,40 @@ pub fn collect_files(root: &Path, out: &mut Vec<PathBuf>, skipped: &mut usize, l
             }
         }
     }
+}
+
+#[test]
+#[ignore = "Set JPEG12_DIR to local unsigned single-frame samples and install pydicom with pylibjpeg-libjpeg"]
+fn compare_jpeg12_reference() {
+    let mut count = 0;
+    for file in std::fs::read_dir(std::env::var_os("JPEG12_DIR").unwrap()).unwrap() {
+        let path = file.unwrap().path();
+        if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dcm")) {
+            continue;
+        }
+        let image = decode_file(&path).unwrap();
+        assert_eq!(image.bits_stored, 12);
+        assert_eq!(image.frames.len(), 1);
+        let frame = &image.frames[0];
+        assert!(!frame.partial);
+        let Pixels::Mono(values) = &frame.pixels else { panic!("Expected monochrome") };
+        let reference = std::process::Command::new("python")
+            .args(["-c", "import sys,pydicom; a=pydicom.pixels.pixel_array(sys.argv[1], decoding_plugin='pylibjpeg'); sys.stdout.buffer.write(a.astype('<u2').tobytes())"])
+            .arg(path).output().unwrap();
+        assert!(reference.status.success());
+        assert_eq!(reference.stdout.len(), values.len() * 2);
+        let mut max_diff = 0.0_f32;
+        let mut sum = 0.0_f64;
+        for (&v, pair) in values.iter().zip(reference.stdout.chunks_exact(2)) {
+            let delta = (v - u16::from_le_bytes([pair[0], pair[1]]) as f32).abs();
+            max_diff = max_diff.max(delta);
+            sum += delta as f64;
+        }
+        println!("{} x {} max {} mean {}", frame.width, frame.height, max_diff, sum / values.len() as f64);
+        // Independent integer IDCTs round differently. Bound both the
+        // worst pixel and the mean error across the full 12-bit frame.
+        assert!(max_diff <= 3.0 && sum / (values.len() as f64) < 0.1);
+        count += 1;
+    }
+    assert!(count > 0);
 }

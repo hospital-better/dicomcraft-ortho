@@ -15,11 +15,19 @@ macro_rules! tr {
     };
 }
 macro_rules! trf {($ko:literal,$en:literal $(,$arg:expr)* $(,)?)=>{if crate::english(){format!($en $(,$arg)*)}else{format!($ko $(,$arg)*)}}}
+fn development_credits() -> &'static str {
+    tr!(
+        "DICOMcraft Ortho는 널리 알려진 오픈소스 기법을 바탕으로 부민병원 원재연 과장님의 측정 방식에 맞춰 만든 프로그램입니다.\n\n코드 작성 도구 · AI\nAI 실행 · 윤선진 (Seon-Jin Yoon)",
+        "DICOMcraft Ortho adapts established open-source techniques to the measurement workflow of Dr. 원재연 at Bumin Hospital.\n\nCode written using AI\nAI tools operated by Seon-Jin Yoon (윤선진)"
+    )
+}
+
 mod annot;
 mod app;
 mod cup;
 mod cup_overlay;
 mod dicom_load;
+mod jpeg12;
 mod drives;
 mod ecg;
 mod hip;
@@ -134,7 +142,7 @@ fn main() {
     let single::Request { paths: open, focus } = req;
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title(format!("DICOMcraft Ortho {} · Freeware · Seon-Jin Yoon", env!("CARGO_PKG_VERSION")))
+        .with_title(format!("DICOMcraft Ortho {} · Freeware", env!("CARGO_PKG_VERSION")))
         .with_inner_size([1360.0, 860.0])
         .with_min_inner_size([800.0, 520.0]);
     if let Ok(img) = image::load_from_memory(include_bytes!("../installer/app.png")) {

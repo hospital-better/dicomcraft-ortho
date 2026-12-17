@@ -17,7 +17,7 @@ SetCompressor /SOLID lzma
 !define REMOVE "${ROOT}\Microsoft\Windows\CurrentVersion\Uninstall\SeonJinYoon.DicomOS"
 Name "DICOMcraft Ortho"
 OutFile "${OUTPUT}"
-BrandingText "Seon-Jin Yoon   /   DICOMcraft Ortho ${VERSION}"
+BrandingText "DICOMcraft Ortho ${VERSION}"
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey /LANG=1042 "ProductName" "DICOMcraft Ortho"
 VIAddVersionKey /LANG=1042 "CompanyName" "Seon-Jin Yoon"

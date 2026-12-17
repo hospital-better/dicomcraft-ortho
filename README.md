@@ -70,6 +70,12 @@ The executable is `target\release\DICOMcraft-Ortho.exe`. To package it, install 
 
 The viewer is free to use. The [license](LICENSE) permits inspection and unmodified builds and reserves program modifications to the author. The [HIP file format](HIP-FORMAT.md) is open for independent implementations.
 
+## Development
+
+DICOMcraft Ortho adapts established open-source techniques to the measurement workflow of Dr. 원재연 at Bumin Hospital.
+
+The code was written using AI. Seon-Jin Yoon (윤선진) operated the AI tools.
+
 ---
 
-<p align="center"><sub>Dr. Seon-Jin Yoon &nbsp;·&nbsp; <a href="https://advancedcare.kr/">advancedcare.kr</a> &nbsp;·&nbsp; <a href="https://seonjinyoon.com/">seonjinyoon.com</a></sub></p>
+<p align="center"><sub><a href="https://advancedcare.kr/">advancedcare.kr</a> &nbsp;·&nbsp; <a href="https://seonjinyoon.com/">seonjinyoon.com</a></sub></p>

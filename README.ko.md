@@ -87,6 +87,12 @@ cargo build --release --locked
 - Cup의 직선과 윤곽이 만나는 나머지 교점에는 d부터 소문자로 이름을 붙입니다. 같은 위치에는 라벨 한 개만 표시합니다.
 - 지정한 두 점도 HIP에 영상별로 저장됩니다. 원이나 타원을 이동하거나 다시 그리면 직접 지정한 기준선이 해제되므로 새 위치에서 다시 지정하세요.
 
+## 개발 배경
+
+DICOMcraft Ortho는 널리 알려진 오픈소스 기법을 바탕으로 부민병원 원재연 과장님의 측정 방식에 맞춰 만든 프로그램입니다.
+
+코드는 AI를 이용해 작성했으며, AI 도구는 윤선진(Seon-Jin Yoon)이 실행했습니다.
+
 ---
 
-<p align="center"><sub>Dr. Seon-Jin Yoon &nbsp;·&nbsp; <a href="https://advancedcare.kr/">advancedcare.kr</a> &nbsp;·&nbsp; <a href="https://seonjinyoon.com/">seonjinyoon.com</a></sub></p>
+<p align="center"><sub><a href="https://advancedcare.kr/">advancedcare.kr</a> &nbsp;·&nbsp; <a href="https://seonjinyoon.com/">seonjinyoon.com</a></sub></p>

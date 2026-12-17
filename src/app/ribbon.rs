@@ -297,11 +297,11 @@ impl ViewerApp {
                 ui.add_space(10.);
                 if ui.available_width() > 275. {
                     ui.label(
-                        RichText::new(tr!("윤선진 작성 · Seon-Jin Yoon", "By Seon-Jin Yoon · 윤선진"))
+                        RichText::new(tr!("AI 활용 개발", "Built with AI"))
                             .small()
                             .color(Color32::WHITE),
                     )
-                    .on_hover_text(include_str!("../../LICENSE"));
+                    .on_hover_text(crate::development_credits());
                 }
                 if ui.available_width() > 240. {
                     ui.add_space(7.);

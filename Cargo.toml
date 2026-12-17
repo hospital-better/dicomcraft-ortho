@@ -1,11 +1,10 @@
 [package]
 name = "dicom-os"
-version = "1.16.0"
+version = "1.16.1"
 edition = "2021"
 description = "DICOMcraft Ortho"
 build = "build.rs"
 
-authors = ["Seon-Jin Yoon"]
 license-file = "LICENSE"
 publish = false
 

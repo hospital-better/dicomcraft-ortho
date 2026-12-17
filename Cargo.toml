@@ -1,6 +1,6 @@
 [package]
 name = "dicom-os"
-version = "1.16.1"
+version = "1.16.2"
 edition = "2021"
 description = "DICOMcraft Ortho"
 build = "build.rs"
@@ -13,6 +13,7 @@ name = "DICOMcraft-Ortho"
 path = "src/main.rs"
 
 [dependencies]
+encoding = "0.2.33"
 rust_xlsxwriter = "0.106"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 flate2 = "1"

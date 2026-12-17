@@ -676,7 +676,7 @@ dependencies = [
 
 [[package]]
 name = "dicom-os"
-version = "1.16.1"
+version = "1.16.2"
 dependencies = [
  "ab_glyph",
  "chrono",
@@ -689,6 +689,7 @@ dependencies = [
  "dicom-transfer-syntax-registry",
  "eframe",
  "egui",
+ "encoding",
  "epaint_default_fonts",
  "flate2",
  "image",

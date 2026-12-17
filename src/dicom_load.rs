@@ -342,6 +342,47 @@ pub(crate) fn get_int(obj: &InMemDicomObject, tag: Tag) -> Option<i64> {
     get_f64(obj, tag).map(|f| f.round() as i64)
 }
 
+// dicom-rs maps undeclared text bytes to Latin-1. Some legacy Korean
+// systems leave (0008,0005) blank while writing CP949 to (0010,0010).
+// Only reinterpret whole name groups, never a declared non-ASCII charset.
+fn recover_name(raw: &str, charset: &str) -> String {
+    use encoding::{all::WINDOWS_949, DecoderTrap, EncoderTrap, Encoding};
+    if !matches!(charset.trim(), "" | "ISO_IR 6" | "ISO 2022 IR 6") || raw.is_ascii() {
+        return raw.to_owned();
+    }
+    // Select one encoding for the entire PN. A single CP949 syllable
+    // before a caret can coincidentally form a valid UTF-8 sequence.
+    let Some(bytes) = raw.chars().map(|c| u8::try_from(c as u32).ok()).collect::<Option<Vec<_>>>() else {
+        return raw.to_owned();
+    };
+    let decoded = if let Ok(utf8) = std::str::from_utf8(&bytes) {
+        utf8.to_owned()
+    } else {
+        let Ok(text) = WINDOWS_949.decode(&bytes, DecoderTrap::Strict) else {
+            return raw.to_owned();
+        };
+        if WINDOWS_949.encode(&text, EncoderTrap::Strict).ok().as_ref() != Some(&bytes) {
+            return raw.to_owned();
+        }
+        text
+    };
+    let mut syllables = 0;
+    for c in decoded.chars() {
+        if ('가'..='힣').contains(&c) {
+            syllables += 1;
+        } else if !c.is_ascii() {
+            return raw.to_owned();
+        }
+    }
+    if syllables >= 2 { decoded } else { raw.to_owned() }
+}
+
+fn patient_name_tag(o: &InMemDicomObject) -> Option<String> {
+    let raw = get_str(o, tags::PATIENT_NAME)?;
+    let charset = get_str(o, tags::SPECIFIC_CHARACTER_SET).unwrap_or_default();
+    Some(recover_name(&raw, &charset))
+}
+
 fn person_name(s: &str) -> String {
     // "Family^Given^Middle^Prefix^Suffix=Ideographic=Phonetic" -> readable
     let groups: Vec<&str> = s.split('=').collect();
@@ -396,7 +437,7 @@ pub fn read_header(path: &Path) -> LoadResult<Header> {
     }
     Ok(Header {
         path: path.to_path_buf(),
-        patient_name: get_str(o, tags::PATIENT_NAME).map(|s| person_name(&s)).unwrap_or_default(),
+        patient_name: patient_name_tag(o).map(|s| person_name(&s)).unwrap_or_default(),
         patient_id: get_str(o, tags::PATIENT_ID).unwrap_or_default(),
         patient_age: get_str(o, tags::PATIENT_AGE).unwrap_or_default(),
         acquisition_date: get_str(o, tags::ACQUISITION_DATE)
@@ -632,7 +673,11 @@ fn tag_rows(obj: &InMemDicomObject, depth: usize, out: &mut Vec<TagRow>) {
                 } else if matches!(e.vr(), VR::OB | VR::OW | VR::UN | VR::OF | VR::OD | VR::OL) {
                     format!("<이진 데이터 {} 바이트>", p.calculate_byte_len())
                 } else {
-                    let s = p.to_str();
+                    let s = if tag == tags::PATIENT_NAME {
+                        Cow::Owned(patient_name_tag(obj).unwrap_or_default())
+                    } else {
+                        p.to_str()
+                    };
                     let s: String = s.chars().filter(|c| !c.is_control()).take(200).collect();
                     s
                 }
@@ -1602,4 +1647,46 @@ fn compare_jpeg12_reference() {
         count += 1;
     }
     assert!(count > 0);
+}
+
+#[test]
+fn legacy_korean_names() {
+    use encoding::{all::WINDOWS_949, EncoderTrap, Encoding};
+    let latin = |bytes: &[u8]| bytes.iter().map(|&b| char::from(b)).collect::<String>();
+    for name in ["홍길동", "김^민수", "Hong^Gildong=홍^길동"] {
+        let bytes = WINDOWS_949.encode(name, EncoderTrap::Strict).unwrap();
+        let raw = latin(&bytes);
+        assert_eq!(recover_name(&raw, ""), name);
+        assert_eq!(recover_name(&raw, "ISO_IR 100"), raw);
+        assert_eq!(recover_name(&latin(name.as_bytes()), ""), name);
+    }
+    for name in ["김민수", "Smith^Jane", "Müller^André", "李小明", "Zoë", "José"] {
+        assert_eq!(recover_name(name, ""), name);
+    }
+}
+
+#[test]
+#[ignore = "Set LEGACY_PN_DIR to a local directory of Korean CP949 DICOM samples"]
+fn compare_legacy_name() {
+    let mut files = 0;
+    for file in std::fs::read_dir(std::env::var_os("LEGACY_PN_DIR").unwrap()).unwrap() {
+        let path = file.unwrap().path();
+        if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dcm")) {
+            continue;
+        }
+        let reference = std::process::Command::new("python")
+            .args(["-c", "import sys,pydicom; d=pydicom.dcmread(sys.argv[1],stop_before_pixels=True); sys.stdout.buffer.write(d.get_item(0x00100010).value.decode('cp949').strip().encode())"])
+            .arg(&path).output().unwrap();
+        assert!(reference.status.success());
+        let name = String::from_utf8(reference.stdout).unwrap();
+        assert!(name.chars().any(|c| ('가'..='힣').contains(&c)));
+        let header = read_header(&path).unwrap();
+        assert!(header.patient_name == person_name(&name));
+        let (obj, _) = open_any(&path, false).unwrap();
+        let mut tags = Vec::new();
+        tag_rows(&obj, 0, &mut tags);
+        assert!(tags.iter().any(|t| t.tag == "(0010,0010)" && t.value == name));
+        files += 1;
+    }
+    assert!(files > 0);
 }

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="286" height="68" viewBox="0 0 286 68" role="img" aria-label="Download Portable app">
+  <title>Download Portable app</title>
+  <rect x=".5" y=".5" width="285" height="67" rx="11" fill="#123e51" stroke="#80c8eb" stroke-opacity=".55"/>
+  <g stroke="white" stroke-width="2" stroke-linejoin="round" fill="none"><rect x="19" y="20" width="32" height="27" rx="4"/><path d="M19 28h32"/><path d="M32 33l8 5-8 5z" fill="white" stroke="none"/></g>
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <text x="65" y="31" font-size="18" font-weight="bold" fill="white">Portable app</text>
+    <text x="65" y="50" font-size="13" fill="#dcf3ff">64-bit  /  No installation</text>
+  </g>
+  <path d="M257 23v16m-6-6 6 6 6-6m-14 11h16" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
